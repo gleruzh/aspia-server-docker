@@ -12,7 +12,8 @@
 #   2. Prepare the configuration:
 #        - empty volumes:  create it with the binaries' own --create-config (the Router writes a
 #                          random password for 'admin'; it is saved in /etc/aspia/initial-admin-password);
-#        - 3.x data:       leave it alone.
+#        - 3.x data:       leave it alone, but copy router.conf first when the Router will add its
+#                          ML-KEM seeds (data of an image before Aspia 3.7; the Router does it itself).
 #      Aspia 2.x data (router.json, relay.json) is refused in phase 1: Aspia 3.1 does not convert
 #      it. Start the last 2.x-compatible image (LAST_2X_IMAGE) on it once first.
 #      Then apply every ASPIA_ROUTER_*/ASPIA_RELAY_* variable that is set (EXTERNAL_IP is kept as
@@ -22,8 +23,8 @@
 #   3. Start the processes, forward SIGTERM/SIGINT to them, and exit non-zero if one of them dies.
 #
 # Based on server/aspia_start from SinitsaDA/aspia-server-docker (commit de15b99, GPL-3.0),
-# https://github.com/SinitsaDA/aspia-server-docker. Ported: filling relay.conf router/public_key
-# from the Router key, the awk INI editing, and the wait -n supervision with signal forwarding.
+# https://github.com/SinitsaDA/aspia-server-docker. Ported: the awk INI editing and the wait -n
+# supervision with signal forwarding.
 # Changed: EXTERNAL_IP is required, backups before a change, no sleep before starting the Relay, and the
 # configuration files are rewritten atomically. PR 3 added: an ASPIA_ROUTER_*/ASPIA_RELAY_*
 # variable scheme for every documented router.conf/relay.conf key (ports, allow-lists, STUN,
@@ -49,8 +50,11 @@ readonly CONFIG_DIR=/etc/aspia
 readonly DATA_DIR=/var/lib/aspia
 readonly ROUTER_CONF="${CONFIG_DIR}/router.conf"
 readonly RELAY_CONF="${CONFIG_DIR}/relay.conf"
-readonly HOST_PUB="${CONFIG_DIR}/host.pub"      # 3.x: the key hosts are configured with
-readonly RELAY_PUB="${CONFIG_DIR}/relay.pub"    # 3.x: the key relays authenticate the Router with
+# Aspia 3.7 replaced the X25519 keys with ML-KEM-1024 ones (3136 hex digits, written by the Router).
+readonly HOST_MLKEM_PUB="${CONFIG_DIR}/host_mlkem.pub"   # the key hosts are configured with
+readonly RELAY_MLKEM_PUB="${CONFIG_DIR}/relay_mlkem.pub" # the key relays authenticate the Router with; a Relay reads it next to relay.conf
+readonly HOST_PUB="${CONFIG_DIR}/host.pub"      # before 3.7: only checked for, and kept 0644
+readonly RELAY_PUB="${CONFIG_DIR}/relay.pub"    # before 3.7: only checked for
 readonly ROUTER_DB="${DATA_DIR}/router.db3"
 readonly ROUTER_JSON="${CONFIG_DIR}/router.json" # 2.x data; 3.0.x renames it to router.json.bak once converted
 readonly RELAY_JSON="${CONFIG_DIR}/relay.json"   # 2.x data; likewise relay.json.bak
@@ -105,10 +109,9 @@ RELAY_STATE=""    # new | existing
 PEER_PUBLIC_ADDRESS=""   # resolved in validate_relay: ASPIA_RELAY_PUBLIC_ADDRESS, its alias
                           # EXTERNAL_IP, or the result of "auto" detection.
 DETECTED_ADDRESS=""      # set by detect_public_address
-ROUTER_KEY=""            # The Router's relay key that relay.conf gets. Remote Router (ASPIA_ROLE=relay): resolved
-                          # in validate_remote_relay from ASPIA_RELAY_ROUTER_PUBLIC_KEY or the file
-                          # ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE. Otherwise read from relay.pub in prepare_relay
-                          # (a new install has no relay.pub before prepare_router has run).
+ROUTER_KEY=""            # ASPIA_ROLE=relay: the Router's relay key, resolved in validate_remote_relay from
+                          # ASPIA_RELAY_ROUTER_PUBLIC_KEY or the file ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE;
+                          # written to RELAY_MLKEM_PUB by apply_relay_settings.
 
 declare -A CHILDREN=()   # pid -> process name
 CHILD_SETPRIV=()         # setpriv options for the Aspia processes, set by child_privileges
@@ -193,11 +196,11 @@ backup() {
     done
 }
 
-# read_key <file>: prints the key in <file> if it is 64 hex characters, otherwise nothing.
+# read_key <file>: prints the key in <file> if it is 3136 hex characters, otherwise nothing.
 read_key() {
     local key=""
     [[ -s "$1" ]] && key="$(tr -d '[:space:]' < "$1")"
-    [[ "${key}" =~ ^[0-9A-Fa-f]{64}$ ]] && printf '%s\n' "${key}"
+    [[ "${key}" =~ ^[0-9A-Fa-f]{3136}$ ]] && printf '%s\n' "${key}"
     return 0
 }
 
@@ -598,15 +601,16 @@ is_valid_router_address() {
 }
 
 # resolve_router_key: sets ROUTER_KEY from ASPIA_RELAY_ROUTER_PUBLIC_KEY or from the file named by
-# ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE (one of them, not both), and checks that it is 64 hex digits.
+# ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE (one of them, not both), and checks that it is 3136 hex digits,
+# an ML-KEM-1024 public key. The 64 digits of a Router before Aspia 3.7 get a message of their own.
 resolve_router_key() {
-    local real value="${ASPIA_RELAY_ROUTER_PUBLIC_KEY:-}" file="${ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE:-}"
+    local real what value="${ASPIA_RELAY_ROUTER_PUBLIC_KEY:-}" file="${ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE:-}"
     if [[ -n "${value}" && -n "${file}" ]]; then
         die "Both ASPIA_RELAY_ROUTER_PUBLIC_KEY and ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE are set. Set one of them. Nothing was changed."
     fi
     if [[ -n "${file}" ]]; then
         [[ -f "${file}" && -r "${file}" ]] || die "ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE='${file}': no readable file at that" \
-            "path in the container. Mount the Router's relay.pub there (read-only is enough). Nothing was changed."
+            "path in the container. Mount the Router's relay_mlkem.pub there (read-only is enough). Nothing was changed."
         # PUID/PGID chown both volumes, which would hit a read-only mount or re-own the user's own file.
         real="$(realpath -m -- "${file}")"
         if [[ -n "${PUID:-}${PGID:-}" && ( "${real}" == "${CONFIG_DIR}"/* || "${real}" == "${DATA_DIR}"/* ) ]]; then
@@ -614,15 +618,20 @@ resolve_router_key() {
                 "re-own to that user. Mount the key file somewhere else (/run/aspia/router-relay.pub)" \
                 "or use ASPIA_RELAY_ROUTER_PUBLIC_KEY. Nothing was changed."
         fi
-        ROUTER_KEY="$(read_key "${file}")"
-        [[ -n "${ROUTER_KEY}" ]] || die "ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE='${file}' does not hold a key (64 hex digits)." \
-            "It must be a copy of the Router's /etc/aspia/relay.pub. Nothing was changed."
+        ROUTER_KEY="$(tr -d '[:space:]' < "${file}")"
+        what="ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE='${file}'"
     else
         ROUTER_KEY="$(trim "${value}")"
-        [[ "${ROUTER_KEY}" =~ ^[0-9A-Fa-f]{64}$ ]] || die "ASPIA_RELAY_ROUTER_PUBLIC_KEY='${value}' is not a key (64 hex digits)." \
-            "Use the content of the Router's /etc/aspia/relay.pub (the Router prints it at startup as" \
-            "'Public key for relays'). Nothing was changed."
+        what="ASPIA_RELAY_ROUTER_PUBLIC_KEY"
     fi
+    [[ "${ROUTER_KEY}" =~ ^[0-9A-Fa-f]{3136}$ ]] && return 0
+    if [[ "${ROUTER_KEY}" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+        die "${what} holds a 64-digit key: the key of a Router before Aspia 3.7. Aspia 3.7 uses ML-KEM keys, and" \
+            "the Router must be 3.7 or newer too. Use the Router's /etc/aspia/relay_mlkem.pub (3136 hex digits)." \
+            "Nothing was changed."
+    fi
+    die "${what} is not a key (3136 hex digits, got ${#ROUTER_KEY} characters). Use the content of the" \
+        "Router's /etc/aspia/relay_mlkem.pub. Nothing was changed."
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -748,8 +757,8 @@ validate_router() {
     else
         # A Relay configuration left over (for example with the wrong volume mounted) counts too:
         # a new Router would get new keys, and that Relay's Router key would no longer match.
-        for file in "${ROUTER_CONF}" "${HOST_PUB}" "${RELAY_PUB}" "${ROUTER_PUB}" "${ROUTER_DB}" \
-            "${RELAY_CONF}"; do
+        for file in "${ROUTER_CONF}" "${HOST_MLKEM_PUB}" "${RELAY_MLKEM_PUB}" "${HOST_PUB}" "${RELAY_PUB}" \
+            "${ROUTER_PUB}" "${ROUTER_DB}" "${RELAY_CONF}"; do
             [[ -e "${file}" ]] && found+=("${file}")
         done
         if ((${#found[@]})); then
@@ -770,7 +779,7 @@ validate_remote_relay() {
     [[ -n "$(trim "${ASPIA_RELAY_ROUTER_ADDRESS:-}")" ]] \
         || missing+=("ASPIA_RELAY_ROUTER_ADDRESS (the address of the Router)")
     [[ -n "$(trim "${ASPIA_RELAY_ROUTER_PUBLIC_KEY:-}")" || -n "${ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE:-}" ]] \
-        || missing+=("ASPIA_RELAY_ROUTER_PUBLIC_KEY or ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE (the Router's relay.pub)")
+        || missing+=("ASPIA_RELAY_ROUTER_PUBLIC_KEY or ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE (the Router's relay_mlkem.pub)")
     [[ -n "$(trim "${ASPIA_RELAY_PUBLIC_ADDRESS:-${EXTERNAL_IP:-}}")" ]] \
         || missing+=("ASPIA_RELAY_PUBLIC_ADDRESS or its alias EXTERNAL_IP (the address clients and hosts use to reach this Relay)")
     if ((${#missing[@]})); then
@@ -785,11 +794,11 @@ validate_remote_relay() {
     resolve_router_key
 
     # A Router's (or a 2.x) configuration volume mounted here by mistake: this start would rewrite
-    # that installation's relay.conf. A Relay on its own needs a volume of its own. relay.pub alone
-    # is allowed: it may be the key file mounted there for ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE
-    # (not with PUID/PGID: resolve_router_key refuses a key file inside the volumes then; the
-    # documented place for the file is /run/aspia/...).
-    for file in "${ROUTER_CONF}" "${RELAY_JSON}" "${ROUTER_PUB}" "${HOST_PUB}" "${ROUTER_DB}"; do
+    # that installation's relay.conf. A Relay on its own needs a volume of its own. relay_mlkem.pub
+    # alone is allowed: it is what this start writes, and it may be the key file mounted there for
+    # ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE (not with PUID/PGID: resolve_router_key refuses a key file
+    # inside the volumes then; the documented place for the file is /run/aspia/...).
+    for file in "${ROUTER_CONF}" "${RELAY_JSON}" "${ROUTER_PUB}" "${HOST_PUB}" "${HOST_MLKEM_PUB}" "${ROUTER_DB}"; do
         [[ -e "${file}" ]] && found+=("${file}")
     done
     if ((${#found[@]})); then
@@ -898,7 +907,7 @@ save_admin_password() {
 }
 
 prepare_router() {
-    local output file
+    local output file section
     case "${ROUTER_STATE}" in
         new)
             log "Router: no configuration found, creating a new one."
@@ -910,11 +919,11 @@ prepare_router() {
             # Saved first: a failed check below must not lose the only copy of the password.
             save_admin_password "${output}" || die "Could not save the password of 'admin' to ${ADMIN_PASSWORD_FILE}," \
                 "and the Router has already created its configuration, so the password is lost. To recover:" \
-                "stop the container, move ${ROUTER_CONF}, ${ROUTER_DB}, ${HOST_PUB} and ${RELAY_PUB} away, and start again."
-            for file in "${ROUTER_CONF}" "${HOST_PUB}" "${RELAY_PUB}" "${ROUTER_DB}"; do
+                "stop the container, move ${ROUTER_CONF}, ${ROUTER_DB}, ${HOST_MLKEM_PUB} and ${RELAY_MLKEM_PUB} away, and start again."
+            for file in "${ROUTER_CONF}" "${HOST_MLKEM_PUB}" "${RELAY_MLKEM_PUB}" "${ROUTER_DB}"; do
                 [[ -s "${file}" ]] || die "aspia_router --create-config did not create ${file}."
             done
-            log "Router: created ${ROUTER_CONF}, ${HOST_PUB}, ${RELAY_PUB} and ${ROUTER_DB}."
+            log "Router: created ${ROUTER_CONF}, ${HOST_MLKEM_PUB}, ${RELAY_MLKEM_PUB} and ${ROUTER_DB}."
             log "Router: created the administrator account 'admin' with a random password, saved in" \
                 "${ADMIN_PASSWORD_FILE} (mode 0600). Read it with e.g." \
                 "'docker exec <container> cat ${ADMIN_PASSWORD_FILE}' (or podman exec). Log in, change it, then delete the file."
@@ -931,6 +940,16 @@ prepare_router() {
             ;;
         existing)
             log "Router: using the existing configuration ${ROUTER_CONF}."
+            # Before Aspia 3.7 there were no ML-KEM seeds: the Router creates them (and the *_mlkem.pub
+            # files) at its start and saves router.conf. [host] private_key stays, so Hosts that have
+            # the old key keep connecting.
+            for section in host relay client; do
+                [[ -n "$(ini_get "${ROUTER_CONF}" "${section}" mlkem_seed "")" ]] && continue
+                backup "${ROUTER_CONF}"
+                log "Router: ${ROUTER_CONF} has no ML-KEM seeds (a configuration from before Aspia 3.7):" \
+                    "the Router adds them and writes ${HOST_MLKEM_PUB} and ${RELAY_MLKEM_PUB} at its start."
+                break
+            done
             if [[ -e "${ADMIN_PASSWORD_FILE}" ]]; then
                 log "Router: ${ADMIN_PASSWORD_FILE} still exists. Once you have changed the password of 'admin'," \
                     "delete it."
@@ -940,13 +959,22 @@ prepare_router() {
     apply_router_settings
 }
 
-# apply_relay_settings: writes public_address and every ASPIA_RELAY_* variable
-# that is set into relay.conf, which must already exist. router/public_key keeps its own
-# fill-only-when-empty rule (unrelated to the new variables: it is derived from the Router, never
-# given directly by the user).
-apply_relay_settings() {
-    local current
+# write_router_key: puts ROUTER_KEY into RELAY_MLKEM_PUB, the file the Relay reads, when it differs
+# (the old one is backed up first). Atomic: a temporary file in the same directory, then mv.
+write_router_key() {
+    local tmp
+    [[ "$(read_key "${RELAY_MLKEM_PUB}")" == "${ROUTER_KEY}" ]] && return 0
+    backup "${RELAY_MLKEM_PUB}"
+    tmp="$(mktemp "${RELAY_MLKEM_PUB}.XXXXXX")"
+    { printf '%s\n' "${ROUTER_KEY}" > "${tmp}" && mv -f -- "${tmp}" "${RELAY_MLKEM_PUB}"; } \
+        || { rm -f -- "${tmp}"; die "cannot write ${RELAY_MLKEM_PUB}"; }
+    log "Relay: wrote the Router's key to ${RELAY_MLKEM_PUB}."
+}
 
+# apply_relay_settings: writes public_address and every ASPIA_RELAY_* variable
+# that is set into relay.conf, which must already exist. The Router's key is not in relay.conf any
+# more: the Relay reads RELAY_MLKEM_PUB, which this container's own Router writes, or write_router_key.
+apply_relay_settings() {
     set_conf_value "${RELAY_CONF}" peer public_address "${PEER_PUBLIC_ADDRESS}" Relay
     [[ -n "${ASPIA_RELAY_PEER_PORT:-}" ]] \
         && set_conf_value "${RELAY_CONF}" peer port "${ASPIA_RELAY_PEER_PORT}" Relay
@@ -962,29 +990,13 @@ apply_relay_settings() {
         set_conf_value "${RELAY_CONF}" router address "${ASPIA_RELAY_ROUTER_ADDRESS}" Relay
         [[ -n "${ASPIA_RELAY_ROUTER_PORT:-}" ]] \
             && set_conf_value "${RELAY_CONF}" router port "${ASPIA_RELAY_ROUTER_PORT}" Relay
-        set_conf_value "${RELAY_CONF}" router public_key "${ROUTER_KEY}" Relay
-        return 0
-    fi
-
-    # router/public_key is filled only when it is empty; a key set by hand is left alone.
-    current="$(ini_get "${RELAY_CONF}" router public_key "")"
-    if [[ -z "${current}" ]]; then
-        [[ -n "${ROUTER_KEY}" ]] || die "${RELAY_CONF} has no [router] public_key, and ${RELAY_PUB} does not exist."
-        backup "${RELAY_CONF}"
-        ini_set "${RELAY_CONF}" router public_key "${ROUTER_KEY}"
-        log "Relay: set [router] public_key from the Router key."
-    elif [[ -n "${ROUTER_KEY}" && "${current,,}" != "${ROUTER_KEY,,}" ]]; then
-        warn "[router] public_key in ${RELAY_CONF} differs from the Router key. Left as it is;" \
-            "the Relay will not connect to this container's Router unless that is intended."
+        write_router_key
     fi
     return 0
 }
 
 prepare_relay() {
     local output
-    # A remote Router's key was resolved in validate_remote_relay (which refuses a Router volume); this
-    # container's own Router has written relay.pub by now (prepare_router runs first).
-    remote_router || ROUTER_KEY="$(read_key "${RELAY_PUB}")"
 
     case "${RELAY_STATE}" in
         new)
@@ -1006,11 +1018,12 @@ prepare_relay() {
 
 # restrict_permissions: the volumes hold the private keys (router.conf, relay.conf, the backups of
 # both, the files of a 3.0.x migration), the user database, initial-admin-password and
-# relay.pub, the key a Relay registers with. Older starts left most of them 0644 in 0755 directories:
-# readable by every user of the server when the volumes are bind mounts. Now the directories are
-# 0700 and the files 0600. host.pub stays 0644: it is the public key every Host is given, and the
-# log prints it on every start. Only what this uid owns is changed (without CAP_FOWNER root cannot
-# chmod the files of another uid; a start with PUID/PGID restricts them); symbolic links are skipped.
+# relay_mlkem.pub, the key a Relay registers with. Older starts left most of them 0644 in 0755
+# directories: readable by every user of the server when the volumes are bind mounts. Now the
+# directories are 0700 and the files 0600. host_mlkem.pub (and host.pub of older installs) stays
+# 0644: it is the public key every Host is given. Only what this uid owns is changed (without
+# CAP_FOWNER root cannot chmod the files of another uid; a start with PUID/PGID restricts them);
+# symbolic links are skipped.
 restrict_permissions() {
     local path mode want list
     local -a changed=()
@@ -1018,9 +1031,9 @@ restrict_permissions() {
         [[ ! -L "${path}" && -O "${path}" ]] || continue   # -O: also exists
         if [[ -d "${path}" ]]; then
             want=700
-        elif [[ "${path}" == "${HOST_PUB}" ]]; then
+        elif [[ "${path}" == "${HOST_MLKEM_PUB}" || "${path}" == "${HOST_PUB}" ]]; then
             want=644
-        elif [[ "${path}" == "${RELAY_PUB}" ]] && remote_router; then
+        elif [[ "${path}" == "${RELAY_MLKEM_PUB}" ]] && remote_router; then
             continue   # ASPIA_ROLE=relay: the user's copy of the Router's key, maybe a read-only mount
         else
             want=600
@@ -1149,14 +1162,15 @@ supervise() {
     exit "${EXIT_CODE}"
 }
 
-# key_or_reason <file>: the key in <file>, or why there is none.
-key_or_reason() {
-    local key
-    key="$(read_key "$1")"
-    if [[ -z "${key}" ]]; then
-        [[ -e "$1" ]] && key="not found ($1 holds no valid key)" || key="not found ($1 does not exist)"
+# key_file_line <file>: where the key is, and how to read it; the key itself is 3136 characters.
+key_file_line() {
+    if [[ -n "$(read_key "$1")" ]]; then
+        printf '%s (docker exec <container> cat %s)\n' "$1" "$1"
+    elif [[ -e "$1" ]]; then
+        printf 'not found (%s holds no valid key)\n' "$1"
+    else
+        printf 'not found (%s does not exist)\n' "$1"
     fi
-    printf '%s\n' "${key}"
 }
 
 # The parts every startup summary has in common.
@@ -1178,11 +1192,9 @@ log_router_ports() {
 }
 
 print_summary_all() {
-    local key
-    key="$(key_or_reason "${HOST_PUB}")"
     log_rule
     log "External address (Relay):  ${PEER_PUBLIC_ADDRESS}"
-    log "Public key for hosts:      ${key}"
+    log "Public key for hosts:      $(key_file_line "${HOST_MLKEM_PUB}")"
     log_running_as
     log_ports_header
     log_router_ports
@@ -1193,14 +1205,14 @@ print_summary_all() {
 
 # ASPIA_ROLE=router: everything a Relay on another machine needs, and who may register as one.
 print_summary_router() {
-    local relay_port allowed relay_key
+    local relay_port allowed
     relay_port="$(ini_get "${ROUTER_CONF}" relay port 8063)"
     allowed="$(ini_get "${ROUTER_CONF}" relay white_list "")"
     log_rule
     log "Role:                      router (ASPIA_ROLE): this container runs no Relay"
-    log "Public key for hosts:      $(key_or_reason "${HOST_PUB}")"
-    log "Public key for relays:     $(key_or_reason "${RELAY_PUB}")"
-    log "  (set it as ASPIA_RELAY_ROUTER_PUBLIC_KEY on every Relay, with ASPIA_RELAY_ROUTER_PORT=${relay_port})"
+    log "Public key for hosts:      $(key_file_line "${HOST_MLKEM_PUB}")"
+    log "Public key for relays:     $(key_file_line "${RELAY_MLKEM_PUB}")"
+    log "  (give it to every Relay: ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE, with ASPIA_RELAY_ROUTER_PORT=${relay_port})"
     log_running_as
     log_ports_header
     log_router_ports
@@ -1212,13 +1224,6 @@ print_summary_router() {
             "reaches ${relay_port}/tcp and has the key above can register as a Relay (at most five at a time)." \
             "Set ASPIA_ROUTER_RELAY_ALLOWED_IPS to the addresses of your Relays, or allow ${relay_port}/tcp" \
             "only from them in the firewall."
-        # Only on installs that Aspia 3.0.x converted from 2.x: there relay.pub is a copy of host.pub, so
-        # every Host knows that key.
-        relay_key="$(read_key "${RELAY_PUB}")"
-        if [[ -n "${relay_key}" && "${relay_key}" == "$(read_key "${HOST_PUB}")" ]]; then
-            warn "The key for relays is the same as the key for hosts (an install migrated from Aspia 2.x)," \
-                "so everyone who has configured a Host knows it."
-        fi
     fi
     log_rule
 }
@@ -1230,7 +1235,7 @@ print_summary_relay() {
     log "External address (Relay):  ${PEER_PUBLIC_ADDRESS}"
     log "Router:                    $(ini_get "${RELAY_CONF}" router address "")," \
         "port $(ini_get "${RELAY_CONF}" router port 8063)/tcp"
-    log "Router public key:         $(ini_get "${RELAY_CONF}" router public_key "")"
+    log "Router public key:         $(key_file_line "${RELAY_MLKEM_PUB}")"
     log_running_as
     log_ports_header
     log "  $(ini_get "${RELAY_CONF}" peer port 8070)/tcp  Relay: clients and hosts"
@@ -1274,6 +1279,8 @@ main() {
     for service in "${SERVICES[@]}"; do
         ((STOPPING)) || "start_${service}"
     done
+    # Files the Router wrote at its start (the *_mlkem.pub of an upgrade) get the right mode too.
+    ((STOPPING)) || restrict_permissions
     ((STOPPING)) || "print_summary_${ROLE}"
     supervise
 }

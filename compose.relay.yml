@@ -5,8 +5,8 @@
 #
 # Required in .env (the container exits with a message naming what is missing):
 #   ASPIA_RELAY_ROUTER_ADDRESS        the Router's address, as seen from this machine
-#   ASPIA_RELAY_ROUTER_PUBLIC_KEY     the Router's relay key: the content of its /etc/aspia/relay.pub,
-#                                     printed in its log as "Public key for relays"
+#   ASPIA_RELAY_ROUTER_PUBLIC_KEY     the Router's relay key: the content of its /etc/aspia/relay_mlkem.pub
+#                                     (3136 hex characters)
 #                                     (or ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE, see below)
 #   EXTERNAL_IP or ASPIA_RELAY_PUBLIC_ADDRESS   this Relay's public address, announced to clients and hosts
 # Optional: ASPIA_RELAY_ROUTER_PORT (default 8063) and the ASPIA_RELAY_* settings of .env.example.
@@ -42,7 +42,7 @@ services:
       # Only relay.conf lives here; it is rewritten from the variables on every start. A volume of
       # its own: the container refuses a Router's configuration volume.
       - ./data/relay-config:/etc/aspia:rw
-      # Instead of ASPIA_RELAY_ROUTER_PUBLIC_KEY: copy the Router's relay.pub next to this file,
+      # Instead of ASPIA_RELAY_ROUTER_PUBLIC_KEY: copy the Router's relay_mlkem.pub next to this file,
       # uncomment the line below, and set ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE=/run/aspia/router-relay.pub
       #- ./router-relay.pub:/run/aspia/router-relay.pub:ro
     # Host port = container port, from the same variable: the Relay announces this port.

@@ -25,7 +25,7 @@ PublishPort=8070:8070/tcp
 # relay.conf only; it is rewritten from aspia-relay.env on every start. A volume of its own: the
 # container refuses a Router's configuration volume.
 Volume=aspia-relay-config.volume:/etc/aspia
-# Instead of ASPIA_RELAY_ROUTER_PUBLIC_KEY: put a copy of the Router's relay.pub at the host path,
+# Instead of ASPIA_RELAY_ROUTER_PUBLIC_KEY: put a copy of the Router's relay_mlkem.pub at the host path,
 # uncomment this line, and set ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE=/run/aspia/router-relay.pub.
 #Volume=/etc/aspia-relay/router-relay.pub:/run/aspia/router-relay.pub:ro,Z
 
