@@ -4,7 +4,7 @@
 
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml) [![Publish](../../actions/workflows/publish.yml/badge.svg)](../../actions/workflows/publish.yml)
 
-This repository builds a Docker image of the server part of [Aspia](https://aspia.org/), an open-source remote desktop system. The image runs the Aspia Router and the Aspia Relay, version 3.6.1.
+This repository builds a Docker image of the server part of [Aspia](https://aspia.org/), an open-source remote desktop system. The image runs the Aspia Router and the Aspia Relay, version 3.7.1.
 
 ## What this is, and what it is not
 
@@ -21,9 +21,25 @@ Aspia 3.1 supports Aspia 3.x only. Aspia 3.1 dropped all support of 2.x (see the
 - The Router refuses peers older than 3.0.0. Hosts, Consoles and Clients of Aspia 2.x can no longer connect.
 - The Relay dropped ChaCha20 and the legacy keys.
 - Aspia 3.1 no longer converts 2.x data, so the image refuses to start on it (see [Upgrading from 2.x](#upgrading-from-2x)).
-- Clients and Hosts of Aspia 3.0.x still work with a 3.1 Router: the minimum version is 3.0.0. Update Clients and Hosts to the same version as the Router anyway. Android Hosts of 3.0.36 and later refuse Clients that are older than the Host.
+- Clients and Hosts of Aspia 3.0.x still work with a 3.1 Router: the minimum version is 3.0.0. Update Clients and Hosts to the same version as the Router anyway. This holds for a 3.1 Router, not for 3.7 (see [Upgrading to 3.7](#upgrading-to-37)). Android Hosts of 3.0.36 and later refuse Clients that are older than the Host.
 
 Version 3.0.37 is the last that is backward compatible with 2.x. The image `ghcr.io/gleruzh/aspia-server:3.0.37` (and `docker.io/gleruzh/aspia-server:3.0.37`) stays available. If you still have Hosts of Aspia 2.x, stay on 3.0.37 until you have updated them.
+
+## Upgrading to 3.7
+
+Aspia 3.7 replaces the X25519 keys of the Router with ML-KEM-1024 keys. The last upstream version before this change is 3.6.1, and its image is published: the tag `3.6.1` of `ghcr.io/<owner>/aspia-server` and of `gleruzh/aspia-server`.
+
+- Clients older than 3.7 cannot connect to a 3.7 Router, and Relays older than 3.7 cannot connect to it either. A 3.7 Client does not accept a Router older than 3.7 either, so there is no mixed order that works: update the Router, then at once the Clients and the Relays.
+- Existing Hosts keep working after the upgrade. A Host of 3.7 or later gets the new key from the Router by itself; an older Host keeps its old key.
+- On a new 3.7 installation the Router has no old key, so its Hosts must be 3.7 or later.
+
+Steps:
+
+1. Make a backup of both volumes (see [Backup and restore](#backup-and-restore)).
+2. Set the tag of `ASPIA_IMAGE` to `3.7.1` and update as in [Updating](#updating). At the first start the Router writes `host_mlkem.pub` and `relay_mlkem.pub` next to `router.conf`, after it saves a copy of `router.conf`.
+3. For Relays on other servers, copy `relay_mlkem.pub` of the Router to each of them (see [Running a Relay on a separate host](#running-a-relay-on-a-separate-host)) and update them to 3.7. The old 64-character key does not work for them. A Relay in the same container needs no change.
+
+To roll back, stop the container, set the tag `3.6.1` (or your old tag) and restore the backup.
 
 ## Requirements
 
@@ -53,7 +69,7 @@ The image is published to the GitHub Container Registry as `ghcr.io/<owner>/aspi
     ```shell
     # .env
     EXTERNAL_IP=203.0.113.10
-    ASPIA_IMAGE=ghcr.io/<owner>/aspia-server:3.6.1
+    ASPIA_IMAGE=ghcr.io/<owner>/aspia-server:3.7.1
     ```
 
     `EXTERNAL_IP` is the address that the Relay gives to the Clients and the Hosts. It can be an IP address or a DNS name. The value `auto` detects the public IP address at every start: it asks internet services over HTTPS and uses the first public address that one of them reports.
@@ -124,19 +140,13 @@ Keep this directory. It holds the keys of the Router. If you lose the keys, you 
 
 ### The public key for Hosts
 
-A Host needs the address of the Router and the public key for Hosts. The container prints the key in its log at every start:
+A Host needs the address of the Router and the public key for Hosts. The key is in the file `host_mlkem.pub` (3136 hexadecimal characters). The log shows only the path of the file. Print the key:
 
 ```shell
-docker compose logs aspia-server | grep 'Public key for hosts'
+docker compose exec aspia-server cat /etc/aspia/host_mlkem.pub
 ```
 
-The key is also in the file `host.pub`:
-
-```shell
-docker compose exec aspia-server cat /etc/aspia/host.pub
-```
-
-Do not use the key in `relay.pub` for Hosts. That key is only for Relays.
+Do not use the key in `relay_mlkem.pub` for Hosts. That key is only for Relays.
 
 ### Connect with the Client and change the password
 
@@ -213,12 +223,12 @@ The rules:
 | `ASPIA_ROLE` | `all` | What the container runs: `all` (Router and Relay), `router` or `relay`. The compose files set it. Set it yourself only for `docker run --env-file` or Podman. See [Running a Relay on a separate host](#running-a-relay-on-a-separate-host). |
 | `ASPIA_RELAY_ROUTER_ADDRESS` | none | Only for `ASPIA_ROLE=relay`, and required there: the address of the Router. |
 | `ASPIA_RELAY_ROUTER_PORT` | `8063` | Only for `ASPIA_ROLE=relay`: the Router port for Relays. |
-| `ASPIA_RELAY_ROUTER_PUBLIC_KEY` | none | Only for `ASPIA_ROLE=relay`, and required there: the content of the file `relay.pub` of the Router. |
+| `ASPIA_RELAY_ROUTER_PUBLIC_KEY` | none | Only for `ASPIA_ROLE=relay`, and required there: the content of the file `relay_mlkem.pub` of the Router (3136 hexadecimal characters). Prefer the `_FILE` variable. |
 | `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE` | none | Only for `ASPIA_ROLE=relay`: the path of a file with that key, instead of the key itself. |
 | `PUID`, `PGID` | `0` (root) | Run the Router and the Relay as this user ID and group ID. Recommended, see [Security settings](#security-settings). Set both or neither. The container changes the owner of `./data/config` and `./data/database` at every start. |
 | `TZ` | `UTC` | The time zone of the timestamps in the log, for example `Europe/Berlin`. |
 | `ASPIA_LOG_LEVEL` | `1` | The minimum log level: `0` TRACE, `1` INFO, `2` WARNING, `3` ERROR, `4` FATAL. |
-| `ASPIA_IMAGE` | `aspia-server:3.6.1` | The image that `docker compose` runs. The default is the name of a local build. |
+| `ASPIA_IMAGE` | `aspia-server:3.7.1` | The image that `docker compose` runs. The default is the name of a local build. |
 | `ASPIA_ROUTER_CLIENT_BIND_IP` | empty: all addresses | The address of the server on which the compose files publish port 8062, for example `127.0.0.1` for the first login over an SSH tunnel (see [Quick start](#quick-start)). Write an IPv6 address in brackets: `[::1]`. Only the compose files read it. |
 
 Some settings have no variable: the Router port for Relays (`[relay] port` in `router.conf`) and the listen addresses (`listen_interface`). Edit `router.conf` or `relay.conf` for them. The container never overwrites such a change. There is also no variable for the password of `admin` (see [First login](#first-login)). The variable `ASPIA_ROUTER_LEGACY_PORT` is removed: Aspia 3.1 has no port for Hosts of Aspia 2.x, and the Router ignores the variable with a warning.
@@ -232,7 +242,7 @@ The compose files and the Podman units start the container with few privileges:
 - All Linux capabilities are dropped, except six. The list is below.
 - No process can gain new privileges. Programs with the setuid bit do not work. The Podman units do not set this (see below).
 - The Router and the Relay run without any capability, also as root, and cannot gain new privileges, also under Podman.
-- Only the owner can read the configuration, the keys and the database. The two directories have the mode 0700, the files 0600. `host.pub` stays 0644: it is the public key that every Host gets, and the log shows it. At every start the container corrects the modes of older files that belong to the user it runs as. A start as root without `PUID`/`PGID` leaves the files of another user as they are.
+- Only the owner can read the configuration, the keys and the database. The two directories have the mode 0700, the files 0600. `host_mlkem.pub` stays 0644: it is the public key that every Host gets. At every start the container corrects the modes of older files that belong to the user it runs as. A start as root without `PUID`/`PGID` leaves the files of another user as they are.
 - The files of the image are read-only. The container writes only to its two volumes.
 - The container can have at most 128 processes and threads. It uses fewer than 30.
 
@@ -256,7 +266,7 @@ docker run -d --name aspia-server --restart unless-stopped \
   -e EXTERNAL_IP=203.0.113.10 \
   -p 8061:8061 -p 8062:8062 -p 8065:8065/udp -p 8070:8070 \
   -v "$PWD/data/config:/etc/aspia" -v "$PWD/data/database:/var/lib/aspia" \
-  ghcr.io/<owner>/aspia-server:3.6.1
+  ghcr.io/<owner>/aspia-server:3.7.1
 ```
 
 The simplest setup needs none of the six capabilities: no `PUID` and `PGID`, and the volumes belong to root. For this setup you can remove the `--cap-add` flags, or `cap_add:` in the compose file.
@@ -286,12 +296,12 @@ Do not run `aspia_router --check-update` or `aspia_router --install-update` in t
 
 ### Tags and digests
 
-The tag `3.6.1` moves with every publish: a change to the image (a new Aspia version, a Debian base update, a Debian security fix, a fix) or a manual run. The tag `3.6.1-YYYYMMDD`, for example `3.6.1-20261005`, never moves. Every publish after a change creates one. Short tags such as `3.0` move too. Do not use them on a server. [docs/ci.md](docs/ci.md) has the details and shows how to verify the signature of the image.
+The tag `3.7.1` moves with every publish: a change to the image (a new Aspia version, a Debian base update, a Debian security fix, a fix) or a manual run. The tag `3.7.1-YYYYMMDD`, for example `3.7.1-20261005`, never moves. Every publish after a change creates one. Short tags such as `3.0` move too. Do not use them on a server. [docs/ci.md](docs/ci.md) has the details and shows how to verify the signature of the image.
 
 For an image that never changes, use its digest. Show the digests of the image that you have downloaded:
 
 ```shell
-docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' ghcr.io/<owner>/aspia-server:3.6.1
+docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' ghcr.io/<owner>/aspia-server:3.7.1
 ```
 
 If you pulled the image from both registries, the list also has a line that starts with `docker.io`. Use the line that starts with `ghcr.io`. It looks like `ghcr.io/<owner>/aspia-server@sha256:...`. Put it into `.env`:
@@ -341,9 +351,9 @@ Aspia 3.1 no longer converts 2.x data: it does not convert `router.json` and `re
 
     The 3.0.37 image listens on 8060/tcp for Hosts of Aspia 2.x. In `docker-compose.yml` of that version the line of port 8060 under `ports:` is commented out: uncomment it (`#- "${ASPIA_ROUTER_LEGACY_PORT:-8060}:${ASPIA_ROUTER_LEGACY_PORT:-8060}"`) and keep 8060/tcp open while you need it. Wait until `docker compose ps` shows `(healthy)`. The 2.x Hosts keep working on 8060 during this time.
 
-3. Move the Hosts and the Clients to Aspia 3.x. Hosts of 3.0.0 or later connect on port 8061, and they keep the key from `host.pub`, which is the old key of the Router.
+3. Move the Hosts and the Clients to Aspia 3.x. Hosts of 3.0.0 or later connect on port 8061, and they keep the key of the Router that they have.
 
-4. Stop the container, set the tag of `ASPIA_IMAGE` to `3.6.1`, remove the line of port 8060 from `ports:` (the file of the current version has none), and start the container on the same volumes:
+4. Stop the container, set the tag of `ASPIA_IMAGE` to `3.7.1` (read [Upgrading to 3.7](#upgrading-to-37) first: Clients and Relays older than 3.7 stop working), remove the line of port 8060 from `ports:` (the file of the current version has none), and start the container on the same volumes:
 
     ```shell
     docker compose down
@@ -356,7 +366,7 @@ What the 3.0.37 image does on the first start:
 - The container copies `router.json`, `relay.json` and `router.db3` to files with the suffix `.pre-3.0.37-<time>`, next to the originals.
 - Aspia converts `router.json` to `router.conf` and `relay.json` to `relay.conf`. It renames the old files to `router.json.bak` and `relay.json.bak`.
 - Aspia upgrades the database `router.db3`. Aspia 2.7.0 may not read it after that.
-- The Router keeps its key, so Hosts that use the key from `router.pub` keep working. The container copies `router.pub` to `host.pub` and `relay.pub`, the file names of Aspia 3.x. The key for Relays is therefore the key that every Host knows. If you run a Relay on another server, set `ASPIA_ROUTER_RELAY_ALLOWED_IPS` (see [Running a Relay on a separate host](#running-a-relay-on-a-separate-host)).
+- The Router keeps its key, so Hosts that use the key from `router.pub` keep working. The container copies `router.pub` to `host.pub` and `relay.pub`, the file names of Aspia 3.x. If you run a Relay on another server, set `ASPIA_ROUTER_RELAY_ALLOWED_IPS` (see [Running a Relay on a separate host](#running-a-relay-on-a-separate-host)).
 - Two settings are not carried over: the administrator allow-list (`AdminWhiteList`; Aspia 3.x has no such setting) and the Relay statistics settings.
 - These variables take effect only from the second start: `ASPIA_ROUTER_CLIENT_PORT`, `ASPIA_ROUTER_HOST_PORT`, `ASPIA_ROUTER_STUN_PORT` and `ASPIA_ROUTER_STUN_ENABLED`. If you set any of them, run `docker compose restart` after the first start.
 
@@ -409,13 +419,11 @@ These steps run the Router alone from `compose.router.yml`. To keep the Router a
 
     Plain `docker compose` commands now act on `compose.router.yml`. Add this file to your backup.
 
-3. Get the public key for Relays. The Router prints it in the log as `Public key for relays`. It is also in the file `./data/config/relay.pub`, which only root (or `PUID`) can read.
+3. Get the public key for Relays: the file `relay_mlkem.pub` (3136 hexadecimal characters, only root or `PUID` can read it). Save it as `router-relay.pub`, to copy it to each Relay server:
 
     ```shell
-    docker compose logs aspia-router | grep 'Public key for relays'
+    docker compose exec -T aspia-router cat /etc/aspia/relay_mlkem.pub > router-relay.pub
     ```
-
-    On a new installation this key differs from the key for Hosts. After an upgrade from 2.x (through 3.0.37) both keys are the old `router.pub`.
 
 4. Allow only your Relays. In `.env`, set the addresses of the Relays as the Router sees them. A Relay behind NAT has the public address of its NAT. Then apply the change:
 
@@ -457,13 +465,13 @@ Use this if the Router server should keep its own Relay and also accept Relays f
     ```shell
     # .env
     COMPOSE_FILE=compose.relay.yml
-    ASPIA_IMAGE=ghcr.io/<owner>/aspia-server:3.6.1
+    ASPIA_IMAGE=ghcr.io/<owner>/aspia-server:3.7.1
     EXTERNAL_IP=203.0.113.20
     ASPIA_RELAY_ROUTER_ADDRESS=203.0.113.10
-    ASPIA_RELAY_ROUTER_PUBLIC_KEY=047d0004a25c7f61e501c3eadc701732ca94c6a2fb035b4935caf7da7b27c555
+    ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE=/run/aspia/router-relay.pub
     ```
 
-    The key in this example is only an example. Instead of the key itself, you can give the path of a copy of `relay.pub` in `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE`. The comments in `compose.relay.yml` show how to mount the file.
+    Copy `router-relay.pub` from the Router server to this directory and uncomment the `router-relay.pub` line under `volumes:` in `compose.relay.yml`. The key has 3136 characters, so a file is easier than the variable `ASPIA_RELAY_ROUTER_PUBLIC_KEY`. A key of 64 characters is the key of a Router older than 3.7 and does not work.
 
 3. Start the Relay:
 
@@ -499,7 +507,7 @@ If the Relay does not connect, it tries again every 15 seconds. Its log shows th
 
 | Message in the Relay log | Cause |
 |---|---|
-| `ACCESS_DENIED` | Wrong key. Use `relay.pub` of the Router, not `host.pub`. |
+| `ACCESS_DENIED` | Wrong key. Use `relay_mlkem.pub` of the Router, not `host_mlkem.pub`. |
 | `SPECIFIED_HOST_NOT_FOUND` | The DNS name of the Router does not resolve. |
 | `CONNECTION_REFUSED` | Nothing listens on that address and port. Check that port 8063 is published on the Router server. |
 | `SOCKET_TIMEOUT` | A firewall drops the packets. The message comes after 30 seconds. |
@@ -521,7 +529,7 @@ cd aspia-server-docker
 cp .env.example .env
 ```
 
-Set `EXTERNAL_IP` in `.env`, and leave `ASPIA_IMAGE` unset. Then build and start. The image gets the name `aspia-server:3.6.1`:
+Set `EXTERNAL_IP` in `.env`, and leave `ASPIA_IMAGE` unset. Then build and start. The image gets the name `aspia-server:3.7.1`:
 
 ```shell
 docker compose up -d --build
@@ -541,7 +549,7 @@ The tests and the CI are described in [docs/ci.md](docs/ci.md).
 | `EXTERNAL_IP=auto` stops the start with an error about the detection. | The server cannot reach the internet services that report its address over HTTPS, or none of them reported a public address. The log names the reason for each service. Set the address by hand. |
 | The log shows `sd_login_monitor_new failed` or `Unable to install signal handler for SIGKILL`. | No action needed. These lines are normal in a container. |
 | The status is `(unhealthy)`. | Read the log: `docker compose logs aspia-server`. Healthy means that the Router listens on its ports and the Relay is connected to the Router. |
-| A Host does not connect. | Check that port 8061/tcp is open. Hosts older than 3.0.0 cannot connect to Aspia 3.1 at all (see [Compatibility with Aspia 2.x](#compatibility-with-aspia-2x)). Check that the Host uses the key from `host.pub`, not from `relay.pub`. |
+| A Host does not connect. | Check that port 8061/tcp is open. Hosts older than 3.0.0 cannot connect to Aspia 3.1 at all (see [Compatibility with Aspia 2.x](#compatibility-with-aspia-2x)). Check that the Host uses the key from `host_mlkem.pub`, not from `relay_mlkem.pub`. |
 | The Client does not connect to the Router. | Check that port 8062/tcp is open. If `ASPIA_ROUTER_CLIENT_ALLOWED_IPS` is set, check that it contains the address of the Client. If `ASPIA_ROUTER_CLIENT_BIND_IP` is set, the port is open only on that address. |
 | Sessions work only in the local network, or relayed sessions fail. | Check that port 8070/tcp is open and that `EXTERNAL_IP` is the public address of the server, not the example address. The port on the server must be the same as in the container. |
 | A user lost the authenticator app. | Reset the two-factor authentication of that user (see below). |

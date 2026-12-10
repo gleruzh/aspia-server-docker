@@ -19,7 +19,7 @@ ACTIONLINT="$(scripts/tool-image.sh actionlint)"
 readonly HADOLINT SHELLCHECK ACTIONLINT
 
 readonly DOCKERFILES=(Dockerfile tests/helper/Dockerfile .github/tool-images/Dockerfile)
-readonly SCRIPTS=(aspia_start aspia_health aspia_common.sh tests/run.sh tests/podman.sh tests/lint.sh tests/auto_address.sh tests/helper/x25519_pub scripts/versions.sh scripts/aspia-release.sh scripts/image-names.sh scripts/tool-image.sh)
+readonly SCRIPTS=(aspia_start aspia_health aspia_common.sh tests/run.sh tests/podman.sh tests/lint.sh tests/auto_address.sh scripts/versions.sh scripts/aspia-release.sh scripts/image-names.sh scripts/tool-image.sh)
 
 status=0
 echo "hadolint ${DOCKERFILES[*]}"

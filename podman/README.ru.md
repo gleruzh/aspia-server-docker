@@ -1,4 +1,4 @@
-<!-- canonical: podman/README.md f636b195e2be32387693a4acd898103c4a2f6978 -->
+<!-- canonical: podman/README.md 2d38fb30db7c2b48c160f0298180f1e22350ea13 -->
 [English](README.md) | **Русский**
 
 # Сервер Aspia под Podman (systemd, Quadlet)
@@ -24,7 +24,7 @@
 образ**, закреплённый по точному тегу версии (или по дайджесту):
 
 ```ini
-Image=ghcr.io/<owner>/aspia-server:3.6.1
+Image=ghcr.io/<owner>/aspia-server:3.7.1
 Image=ghcr.io/<owner>/aspia-server@sha256:<digest>
 ```
 
@@ -33,17 +33,17 @@ Image=ghcr.io/<owner>/aspia-server@sha256:<digest>
 docs/ci.md. Никогда не используйте `latest`, `3` или `3.0`: при следующем скачивании образ под ними изменится.
 Podman скачивает публичный образ при запуске службы, входить в реестр не нужно.
 
-Значение по умолчанию в файле, `localhost/aspia-server:3.6.1`, — это имя, которое получает образ при локальной сборке. Чтобы собрать образ локально,
+Значение по умолчанию в файле, `localhost/aspia-server:3.7.1`, — это имя, которое получает образ при локальной сборке. Чтобы собрать образ локально,
 выполните команду в клоне этого репозитория от имени пользователя, который будет запускать службу (root для установки на всю систему):
 
 ```shell
-podman build -t aspia-server:3.6.1 .
+podman build -t aspia-server:3.7.1 .
 ```
 
 Для локальной сборки `podman build` нужен **Podman 5.1 или новее**: из-за `HEALTHCHECK --start-interval` в Dockerfile
 более старый Podman завершается с ошибкой `flag provided but not defined: -start-interval`. На более старом Podman используйте опубликованный
-образ или соберите образ в Docker и перенесите его: `docker save aspia-server:3.6.1 | podman load`
-(после этого `Image=localhost/aspia-server:3.6.1` подойдёт, только если `podman images` показывает именно это имя; иначе присвойте образу тег).
+образ или соберите образ в Docker и перенесите его: `docker save aspia-server:3.7.1 | podman load`
+(после этого `Image=localhost/aspia-server:3.7.1` подойдёт, только если `podman images` показывает именно это имя; иначе присвойте образу тег).
 
 ## 2. Установка на всю систему (от root)
 
@@ -69,8 +69,8 @@ sudo systemctl start aspia-server.service
 systemctl status aspia-server.service
 sudo podman healthcheck run aspia-server     # код возврата 0 и пустой вывод, если контейнер работоспособен
 sudo podman ps                               # после первой проверки в STATUS виден (healthy)
-sudo podman logs aspia-server                # открытый ключ Router для Host выводится при первом запуске
-sudo podman exec aspia-server cat /etc/aspia/host.pub   # тот же ключ, в любой момент
+sudo podman logs aspia-server                # журнал показывает путь к ключу для Host, а не сам ключ
+sudo podman exec aspia-server cat /etc/aspia/host_mlkem.pub   # ключ для Host (3136 шестнадцатеричных символов)
 ```
 
 Пароль `admin` лежит в файле `/etc/aspia/initial-admin-password` в томе конфигурации (владелец root или PUID, права 0600);
@@ -210,7 +210,7 @@ sudo ufw allow 8065/udp
 В юните нет метки `io.containers.autoupdate`; не включайте для него `podman-auto-update.timer`.
 
 1. Прочитайте примечания к выпуску и сделайте резервную копию томов (раздел 5) или каталогов.
-2. Измените тег (или дайджест) в строке `Image=`, например `3.6.1` на следующую версию. При локальной
+2. Измените тег (или дайджест) в строке `Image=`, например `3.7.1` на следующую версию. При локальной
    сборке сначала соберите новый образ.
 3. `sudo systemctl daemon-reload`
 4. `sudo systemctl restart aspia-server.service`
@@ -248,7 +248,7 @@ sudo podman run -d --name aspia-server --env-file /etc/aspia-server/aspia-server
   -v aspia-config:/etc/aspia -v aspia-data:/var/lib/aspia \
   --health-cmd /usr/bin/aspia_health --health-interval 30s --health-timeout 10s \
   --health-retries 3 --health-start-period 60s \
-  ghcr.io/<owner>/aspia-server:3.6.1
+  ghcr.io/<owner>/aspia-server:3.7.1
 cd /etc/systemd/system
 sudo podman generate systemd --new --files --name --restart-policy=always aspia-server
 sudo podman rm -f aspia-server
@@ -280,9 +280,9 @@ sudo systemctl enable --now container-aspia-server.service
 
 **Сервер Relay.** Установите `aspia-relay.container`, `aspia-relay-config.volume` и `aspia-relay.env.example` (как
 `aspia-relay.env`) так же, как файлы сервера в разделе 2 (или 3), задайте строку `Image=` (раздел 1) и укажите
-в `aspia-relay.env` значения `ASPIA_RELAY_ROUTER_ADDRESS`, `ASPIA_RELAY_ROUTER_PUBLIC_KEY` (файл `relay.pub` Router) и `EXTERNAL_IP`
-(первые две в примере закомментированы, поэтому раскомментируйте их; вместо ключа можно
-смонтировать копию `relay.pub` в `/run/aspia/router-relay.pub` и указать этот путь в `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE`,
+в `aspia-relay.env` значения `ASPIA_RELAY_ROUTER_ADDRESS`, `ASPIA_RELAY_ROUTER_PUBLIC_KEY` (файл `relay_mlkem.pub` Router, 3136 символов) и `EXTERNAL_IP`
+(первые две в примере закомментированы, поэтому раскомментируйте их; вместо ключа лучше
+смонтировать копию `relay_mlkem.pub` в `/run/aspia/router-relay.pub` и указать этот путь в `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE`,
 как показывает закомментированная строка `Volume=` в юните; не в `/etc/aspia`). Необязательно: `ASPIA_RELAY_ROUTER_PORT`. Затем выполните `systemctl daemon-reload` и `systemctl start aspia-relay.service` (rootless:
 `systemctl --user ...`). Юнит задаёт `ASPIA_ROLE=relay`, публикует только 8070/tcp и становится работоспособным, как только Relay
 подключится к Router: `podman healthcheck run aspia-relay`. Откройте 8070/tcp в межсетевом экране (раздел 7); подключение

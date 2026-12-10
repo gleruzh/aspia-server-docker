@@ -23,7 +23,7 @@ The image is the `Image=` line of `aspia-server.container`, the only place to ch
 image**, pinned to the exact version tag (or to a digest):
 
 ```ini
-Image=ghcr.io/<owner>/aspia-server:3.6.1
+Image=ghcr.io/<owner>/aspia-server:3.7.1
 Image=ghcr.io/<owner>/aspia-server@sha256:<digest>
 ```
 
@@ -32,17 +32,17 @@ verify the cosign signature). The digest of each release is in the summary of it
 docs/ci.md. Never use `latest`, `3` or `3.0`: they change under you on the next pull. Podman pulls a public
 image when the service starts, no login needed.
 
-The default in the file, `localhost/aspia-server:3.6.1`, is the name a local build gives. To build locally,
+The default in the file, `localhost/aspia-server:3.7.1`, is the name a local build gives. To build locally,
 in a checkout of this repository, as the user that will run the service (root for the system-wide install):
 
 ```shell
-podman build -t aspia-server:3.6.1 .
+podman build -t aspia-server:3.7.1 .
 ```
 
 A local `podman build` needs **Podman 5.1 or later**: the Dockerfile's `HEALTHCHECK --start-interval` makes
 older Podman fail with `flag provided but not defined: -start-interval`. On older Podman use the published
-image, or build with Docker and move the image over: `docker save aspia-server:3.6.1 | podman load`
-(then `Image=localhost/aspia-server:3.6.1` fits only if `podman images` shows that name; otherwise tag it).
+image, or build with Docker and move the image over: `docker save aspia-server:3.7.1 | podman load`
+(then `Image=localhost/aspia-server:3.7.1` fits only if `podman images` shows that name; otherwise tag it).
 
 ## 2. Install system-wide (as root)
 
@@ -68,8 +68,8 @@ There is no `systemctl enable`: Quadlet generates the service from the `.contain
 systemctl status aspia-server.service
 sudo podman healthcheck run aspia-server     # exit status 0 and no output when healthy
 sudo podman ps                               # STATUS shows (healthy) after the first check
-sudo podman logs aspia-server                # the Router's public key for hosts is printed at the first start
-sudo podman exec aspia-server cat /etc/aspia/host.pub   # the same key, any time
+sudo podman logs aspia-server                # the log shows the path of the key for Hosts, not the key
+sudo podman exec aspia-server cat /etc/aspia/host_mlkem.pub   # the key for Hosts (3136 hex characters)
 ```
 
 The password of `admin` is in the file `/etc/aspia/initial-admin-password` in the configuration volume (owner root or PUID,
@@ -209,7 +209,7 @@ rules and may be reachable even where the host firewall says they are closed (as
 The unit has no `io.containers.autoupdate` label; do not enable `podman-auto-update.timer` for it.
 
 1. Read the release notes, and back up the volumes (section 5) or the directories.
-2. Change the tag (or digest) in the `Image=` line, for example `3.6.1` to the next version. With a local
+2. Change the tag (or digest) in the `Image=` line, for example `3.7.1` to the next version. With a local
    build, build the new image first.
 3. `sudo systemctl daemon-reload`
 4. `sudo systemctl restart aspia-server.service`
@@ -249,7 +249,7 @@ sudo podman run -d --name aspia-server --env-file /etc/aspia-server/aspia-server
   -v aspia-config:/etc/aspia -v aspia-data:/var/lib/aspia \
   --health-cmd /usr/bin/aspia_health --health-interval 30s --health-timeout 10s \
   --health-retries 3 --health-start-period 60s \
-  ghcr.io/<owner>/aspia-server:3.6.1
+  ghcr.io/<owner>/aspia-server:3.7.1
 cd /etc/systemd/system
 sudo podman generate systemd --new --files --name --restart-policy=always aspia-server
 sudo podman rm -f aspia-server
@@ -281,9 +281,9 @@ The steps for both sides, the ports and how to confirm that the Relay registered
 
 **Relay host.** Install `aspia-relay.container`, `aspia-relay-config.volume` and `aspia-relay.env.example` (as
 `aspia-relay.env`) the way section 2 (or 3) installs the server files, set the `Image=` line (section 1), and set
-`ASPIA_RELAY_ROUTER_ADDRESS`, `ASPIA_RELAY_ROUTER_PUBLIC_KEY` (the Router's `relay.pub`) and `EXTERNAL_IP` in
-`aspia-relay.env` (the first two are commented out in the example, so uncomment them; instead of the key you can
-mount a copy of `relay.pub` at `/run/aspia/router-relay.pub` and set `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE` to that
+`ASPIA_RELAY_ROUTER_ADDRESS`, `ASPIA_RELAY_ROUTER_PUBLIC_KEY` (the Router's `relay_mlkem.pub`, 3136 characters) and `EXTERNAL_IP` in
+`aspia-relay.env` (the first two are commented out in the example, so uncomment them; instead of the key, better
+mount a copy of `relay_mlkem.pub` at `/run/aspia/router-relay.pub` and set `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE` to that
 path, as the commented `Volume=` line in the unit shows; not under `/etc/aspia`). Optional: `ASPIA_RELAY_ROUTER_PORT`. Then `systemctl daemon-reload` and `systemctl start aspia-relay.service` (rootless:
 `systemctl --user ...`). The unit sets `ASPIA_ROLE=relay`, publishes only 8070/tcp, and is healthy once the Relay is
 connected to the Router: `podman healthcheck run aspia-relay`. Open 8070/tcp in the firewall (section 7); the

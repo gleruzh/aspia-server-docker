@@ -713,3 +713,22 @@ these facts. Items marked "not run" were taken from upstream's changelog and sou
 Effect on the older sections: section 3 (`--create-config` prints the password `admin`), section 4 (`host/legacy_port`),
 sections 5 and 13 (listener 8060), sections 7, 8, 14 and 15 (2.x data and migration) and the migration items in sections 11,
 13 and 22 describe 3.0.x and apply up to 3.0.37.
+
+## 24. Aspia 3.7 (3.7.1), 2026-12-10
+
+[src] upstream 3.7.1 source (`router/main.cc`, `router/migration_utils.cc`, `router/workers/*`, `relay/settings.cc`,
+`relay/workers/router_worker.cc`, `host/router_manager.cc`, `base/peer/*_authenticator.cc`, `client/workers/router_worker.cc`).
+Not run by us unless marked. The last upstream version before this change is 3.6.1.
+
+| Fact | Source |
+|---|---|
+| 3.7 replaces the X25519 Router keys with ML-KEM-1024. The public key file is 3136 hex characters (1568 bytes). The seeds are `mlkem_seed` in `[host]`, `[relay]` and `[client]` of `router.conf`. | `router/main.cc`, `router/migration_utils.cc` |
+| `--create-config` writes `host_mlkem.pub` and `relay_mlkem.pub` next to `router.conf`. `host.pub` and `relay.pub` are no longer written. The password output is unchanged. | `router/main.cc` |
+| On an existing volume the Router binary itself generates the missing seeds, writes both `*_mlkem.pub` and saves `router.conf` at start, before it listens. `[host] private_key` is kept, so Hosts older than 3.7 that hold the old key keep connecting. A 3.7 Host then receives and stores the ML-KEM key. On a new install there is no X25519 key, so older Hosts cannot connect. | `router/migration_utils.cc`, `router/workers/host_worker.cc` (minimum handshake 0), `host/router_manager.cc` |
+| The Router's Client port requires handshake v1 (`TcpServer` default minimum = current), so Clients older than 3.7 cannot connect. A 3.7 Client sets no minimum either (`Authenticator` default = current), so it rejects a Router that answers with handshake 0 ("Unsupported handshake version"), and it uses the Router's ML-KEM key. A 3.7 Client therefore does not work with a Router older than 3.7. | `base/net/tcp_server.cc:44`, `base/peer/authenticator.cc:117`, `base/peer/client_authenticator.cc:349`, `client/workers/router_worker.cc:201-206` |
+| The Relay ignores `[router] public_key` of `relay.conf`. It reads `relay_mlkem.pub` next to `relay.conf` once at start; missing or invalid: `Missing or invalid router public key file`, and it never connects. The Relay uses `IDENTIFY_ANONYMOUS_V1` only, so Relay and Router must both be 3.7. | `relay/settings.cc`, `relay/workers/router_worker.cc:281-284` |
+| Host connections to the Router choose the identify by key size: 32 bytes = `ANONYMOUS_V0`, otherwise `ANONYMOUS_V1`. | `host/router_manager.cc:443-446` |
+| The image's startup no longer prints a key (3136 characters); it prints the file path. Reading the key is `cat /etc/aspia/host_mlkem.pub`. | image behaviour (`aspia_start`) |
+
+Effect on the older sections: every mention of `host.pub`, `relay.pub`, the 64-character keys and "Public key for hosts/relays"
+in the log (sections 3, 8, 21 and 22 for the file modes) describes 3.0.x to 3.6.x.
