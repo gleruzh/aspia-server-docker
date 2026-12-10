@@ -155,7 +155,7 @@ Candidates from the PR 3 task that were deliberately left out, with the reason:
 - **Role `all` does not warn about an empty Relay allow-list.** Only role `router` does, so that role `all`
   logs exactly what it logged before. With `docker-compose.yml` 8063 is not published, so the warning would be
   noise there; with `Network=host` it would not.
-- **Key distribution.** The Router's `relay.pub` is copied to each Relay by hand (value or mounted file). Out of
+- **Key distribution.** The Router's `relay_mlkem.pub` is copied to each Relay by hand (value or mounted file). Out of
   scope for PR 5.
 - **A connected Relay can still be useless** (an address the Router rejects, a sixth Relay): see "Healthcheck
   blind spots" above. The Relay's own log shows a sixth Relay only as `REMOTE_HOST_CLOSED`, like an allow-list

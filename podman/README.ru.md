@@ -69,8 +69,8 @@ sudo systemctl start aspia-server.service
 systemctl status aspia-server.service
 sudo podman healthcheck run aspia-server     # код возврата 0 и пустой вывод, если контейнер работоспособен
 sudo podman ps                               # после первой проверки в STATUS виден (healthy)
-sudo podman logs aspia-server                # открытый ключ Router для Host выводится при первом запуске
-sudo podman exec aspia-server cat /etc/aspia/host.pub   # тот же ключ, в любой момент
+sudo podman logs aspia-server                # журнал показывает путь к ключу для Host, а не сам ключ
+sudo podman exec aspia-server cat /etc/aspia/host_mlkem.pub   # ключ для Host (3136 шестнадцатеричных символов)
 ```
 
 Пароль `admin` лежит в файле `/etc/aspia/initial-admin-password` в томе конфигурации (владелец root или PUID, права 0600);
@@ -280,9 +280,9 @@ sudo systemctl enable --now container-aspia-server.service
 
 **Сервер Relay.** Установите `aspia-relay.container`, `aspia-relay-config.volume` и `aspia-relay.env.example` (как
 `aspia-relay.env`) так же, как файлы сервера в разделе 2 (или 3), задайте строку `Image=` (раздел 1) и укажите
-в `aspia-relay.env` значения `ASPIA_RELAY_ROUTER_ADDRESS`, `ASPIA_RELAY_ROUTER_PUBLIC_KEY` (файл `relay.pub` Router) и `EXTERNAL_IP`
-(первые две в примере закомментированы, поэтому раскомментируйте их; вместо ключа можно
-смонтировать копию `relay.pub` в `/run/aspia/router-relay.pub` и указать этот путь в `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE`,
+в `aspia-relay.env` значения `ASPIA_RELAY_ROUTER_ADDRESS`, `ASPIA_RELAY_ROUTER_PUBLIC_KEY` (файл `relay_mlkem.pub` Router, 3136 символов) и `EXTERNAL_IP`
+(первые две в примере закомментированы, поэтому раскомментируйте их; вместо ключа лучше
+смонтировать копию `relay_mlkem.pub` в `/run/aspia/router-relay.pub` и указать этот путь в `ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE`,
 как показывает закомментированная строка `Volume=` в юните; не в `/etc/aspia`). Необязательно: `ASPIA_RELAY_ROUTER_PORT`. Затем выполните `systemctl daemon-reload` и `systemctl start aspia-relay.service` (rootless:
 `systemctl --user ...`). Юнит задаёт `ASPIA_ROLE=relay`, публикует только 8070/tcp и становится работоспособным, как только Relay
 подключится к Router: `podman healthcheck run aspia-relay`. Откройте 8070/tcp в межсетевом экране (раздел 7); подключение
