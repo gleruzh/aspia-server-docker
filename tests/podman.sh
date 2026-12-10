@@ -156,7 +156,7 @@ find_generator() {
 key_digest() {
     local conf keys
     conf="$(run podman exec "${CONTAINER}" cat /etc/aspia/router.conf /etc/aspia/relay.conf)" || die "cannot read router.conf/relay.conf in the container"
-    keys="$(grep -E '^(private_key|public_key|seed_key)=' <<< "${conf}" | sort || true)"
+    keys="$(grep -E '^(private_key|public_key|seed_key|mlkem_seed)=' <<< "${conf}" | sort || true)"
     [[ -n "${keys}" ]] || die "no key lines found in router.conf/relay.conf"
     printf '%s\n' "${keys}" | sha256sum | cut -d' ' -f1
 }
@@ -435,14 +435,14 @@ run_relay_variant() {
     as_root podman run -d --name "${TEST_ROUTER}" -e ASPIA_ROLE=router -p 8063:8063 "${ASPIA_TEST_IMAGE}" > /dev/null \
         || die "could not start the Router"
     wait_until "${HEALTHY_TIMEOUT}" test_router_ready || die "the Router did not become ready"
-    key="$(as_root podman exec "${TEST_ROUTER}" cat /etc/aspia/relay.pub)" || die "cannot read the Router's relay.pub"
+    key="$(as_root podman exec "${TEST_ROUTER}" cat /etc/aspia/relay_mlkem.pub)" || die "cannot read the Router's relay_mlkem.pub"
     if [[ "${MODE}" == system ]]; then
         addr="$(host_address)"
     else
         addr="$(as_root podman inspect --format '{{.NetworkSettings.IPAddress}}' "${TEST_ROUTER}")"
     fi
     [[ -n "${addr}" ]] || die "cannot find an address for the Router"
-    ok "Router up at ${addr}; its relay key is ${key}"
+    ok "Router up at ${addr}; read its relay_mlkem.pub (${#key} characters)"
 
     say "Install the relay unit the way podman/README.md says (the Image= line and the env file are the edits)"
     install_unit aspia-relay.container aspia-relay-config.volume

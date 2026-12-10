@@ -23,7 +23,7 @@
 #      and the image runs the Aspia version in versions.env
 #   0c. docker-compose.yml: local build by default, ASPIA_IMAGE override, EXTERNAL_IP required;
 #      the client port on every address unless ASPIA_ROUTER_CLIENT_BIND_IP is set
-#   1. clean start; only the owner can read the volumes (directories 700, files 600, host.pub 644);
+#   1. clean start; only the owner can read the volumes (directories 700, files 600, host_mlkem.pub 644);
 #      the first-start warning about the empty client allow-list (not repeated in 2); the random
 #      admin password is in /etc/aspia/initial-admin-password (root:root 600) and not in the log
 #   2. restart keeps keys and configuration, and restricts files an older image left readable (a
@@ -52,17 +52,17 @@
 #      Router log shows the Relay registered; each container runs and stores only its part
 #  18. a second Relay (key from a root-only mounted file, PUID/PGID set): both Relays registered
 #      with the one Router; the Relay's files belong to PUID/PGID
-#  19. a Relay with a wrong Router key: never healthy, and the log says ACCESS_DENIED, also on its own
-#      retry (19b); recreated on its volume with the right key and another Router address: relay.conf
-#      updated (with a backup) and healthy
+#  19. a Relay with a wrong (valid, but another Router's) key: never healthy, and the log says ACCESS_DENIED,
+#      also on its own retry (19b); recreated on its volume with the right key and another Router address:
+#      relay.conf and relay_mlkem.pub updated (with backups) and healthy
 #  20. a Relay whose Router is unreachable: keeps running and retrying, unhealthy, log says why;
 #      after the Router is back, it reconnects and is healthy again (20b)
 #      The Relays of 19, 20 and 21 start together. Aspia retries a Router connection after a fixed 15 s,
 #      so the checks that need a retry (19b, 20b) run after 21 and 22 instead of waiting for it.
 #  21. ASPIA_ROUTER_RELAY_ALLOWED_IPS in role router: the listed Relay registers, another is refused
-#  22. role relay with a required setting missing or invalid (also a bad Router address, a key file
-#      inside the volumes with PUID/PGID): one clear message, non-zero exit, nothing written; a
-#      Router's volume is refused
+#  22. role relay with a required setting missing or invalid (also a 64-digit key of a Router before
+#      3.7, a bad Router address, a key file inside the volumes with PUID/PGID): one clear message,
+#      non-zero exit, nothing written; a Router's volume is refused
 #  23. one process: docker stop is clean, and the process dying stops the container non-zero
 #  24. ASPIA_ROLE=all given explicitly behaves as the default; relay-only variables are ignored;
 #      a remote Relay can register with the combined container too
@@ -214,6 +214,9 @@ ini_value() {
     '
 }
 
+# is_mlkem_key <string>: 3136 lowercase hex digits (no {3136} regex: macOS bash allows at most 255 repetitions).
+is_mlkem_key() { [[ ${#1} == 3136 && "$1" != *[!0-9a-f]* ]]; }
+
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # listening_ports <container> <tcp|udp>: prints the local ports of listening TCP / bound UDP sockets,
@@ -307,17 +310,17 @@ not_yet_healthy() {
 }
 
 config_sums() {
-    helper "$1" "$2" sha256sum /etc/aspia/router.conf /etc/aspia/relay.conf /etc/aspia/host.pub /etc/aspia/relay.pub
+    helper "$1" "$2" sha256sum /etc/aspia/router.conf /etc/aspia/relay.conf /etc/aspia/host_mlkem.pub /etc/aspia/relay_mlkem.pub
 }
 
 # check_modes <config volume> <database volume>: only the owner can read what is in the volumes: the
-# two directories 700, every file 600, except host.pub (the public key for Hosts) 644. Links are not judged.
+# two directories 700, every file 600, except host_mlkem.pub (the public key for Hosts) 644. Links are not judged.
 check_modes() {
     local bad
     bad="$(helper "$1" "$2" find /etc/aspia /var/lib/aspia -maxdepth 1 ! -type l -exec stat -c '%a %n' {} + \
-        | awk '{ want = 600 } $2 ~ /\/host\.pub$/ { want = 644 } $2 == "/etc/aspia" || $2 == "/var/lib/aspia" { want = 700 }
+        | awk '{ want = 600 } $2 ~ /\/host_mlkem\.pub$/ { want = 644 } $2 == "/etc/aspia" || $2 == "/var/lib/aspia" { want = 700 }
                $1 != want')"
-    [[ -z "${bad}" ]] || fail "other modes than 700 (the directories), 600 (files) and 644 (host.pub):"$'\n'"${bad}"
+    [[ -z "${bad}" ]] || fail "other modes than 700 (the directories), 600 (files) and 644 (host_mlkem.pub):"$'\n'"${bad}"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -340,6 +343,10 @@ setup() {
     fi
     # The helper uses the product's base image, taken from the Dockerfile so that one edit updates both.
     build_image "${HELPER_IMAGE}" --build-arg "BASE_IMAGE=$(awk '/^FROM / { print $2; exit }' Dockerfile)" tests/helper
+    # A well-formed key of no Router in these tests: the public key of a fresh ML-KEM seed.
+    WRONG_KEY="$(docker run --rm --platform "${PLATFORM}" --entrypoint aspia_router "${IMAGE}" --keygen 2>/dev/null \
+        | sed -n 's/^Public key: //p')"
+    is_mlkem_key "${WRONG_KEY}" || fail "aspia_router --keygen printed no 3136-digit public key"
 }
 
 scenario_build() {
@@ -426,10 +433,11 @@ scenario_command() {
     ok "ran 'aspia_router --version' under tini: $(grep -E '^aspia_router' <<<"${out}")"
 }
 
+WRONG_KEY=""   # set by setup
 S1_CFG="" S1_DB="" S1_NAME=""
 
 scenario_clean_start() {
-    local name logs host_pub relay_pub relay_conf router_conf ports port net unreachable password password_file
+    local name logs host_pub relay_pub relay_conf router_conf ports port net unreachable password password_file section
     log "1. Clean start on empty volumes"
     S1_CFG="$(new_volume s1-config)"
     S1_DB="$(new_volume s1-db)"
@@ -441,30 +449,37 @@ scenario_clean_start() {
     wait_healthy "${name}"
 
     # shellcheck disable=SC2016  # $f is expanded by sh inside the helper container
-    helper "${S1_CFG}" "${S1_DB}" sh -c 'for f in /etc/aspia/router.conf /etc/aspia/relay.conf /etc/aspia/host.pub \
-            /etc/aspia/relay.pub /var/lib/aspia/router.db3; do test -s "$f" || exit 1; done' \
+    helper "${S1_CFG}" "${S1_DB}" sh -c 'for f in /etc/aspia/router.conf /etc/aspia/relay.conf /etc/aspia/host_mlkem.pub \
+            /etc/aspia/relay_mlkem.pub /var/lib/aspia/router.db3; do test -s "$f" || exit 1; done' \
         || fail "configs, keys or database missing"
-    ok "router.conf, relay.conf, host.pub, relay.pub and router.db3 were created"
+    ok "router.conf, relay.conf, host_mlkem.pub, relay_mlkem.pub and router.db3 were created"
+    helper "${S1_CFG}" "${S1_DB}" sh -c 'test ! -e /etc/aspia/host.pub && test ! -e /etc/aspia/relay.pub' \
+        || fail "a new install has host.pub or relay.pub"
+    ok "no host.pub or relay.pub on a new install"
 
-    host_pub="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/host.pub)"
-    relay_pub="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/relay.pub)"
+    host_pub="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/host_mlkem.pub)"
+    relay_pub="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/relay_mlkem.pub)"
     router_conf="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/router.conf)"
     relay_conf="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/relay.conf)"
 
-    [[ "$(helper "${S1_CFG}" "${S1_DB}" x25519_pub "$(ini_value "${router_conf}" host private_key)")" == "$(lower "${host_pub}")" ]] \
-        || fail "host.pub does not match host/private_key in router.conf"
-    ok "host.pub is the public key of host/private_key"
+    is_mlkem_key "${host_pub}" && is_mlkem_key "${relay_pub}" && [[ "${host_pub}" != "${relay_pub}" ]] \
+        || fail "host_mlkem.pub and relay_mlkem.pub are not two different 3136-digit keys"
+    for section in host relay client; do
+        [[ "$(ini_value "${router_conf}" "${section}" mlkem_seed)" =~ ^[0-9a-f]{128}$ ]] || fail "router.conf [${section}] has no mlkem_seed"
+    done
+    ok "host_mlkem.pub and relay_mlkem.pub are two different 3136-digit keys; router.conf has the ML-KEM seeds of host, relay and client"
     [[ "$(ini_value "${relay_conf}" peer public_address)" == "${IP_NEW}" ]] || fail "relay.conf public_address is not ${IP_NEW}"
     ok "relay.conf [peer] public_address = ${IP_NEW}"
-    [[ "$(lower "$(ini_value "${relay_conf}" router public_key)")" == "$(lower "${relay_pub}")" ]] \
-        || fail "relay.conf [router] public_key is not relay.pub"
-    ok "relay.conf [router] public_key = relay.pub"
+    [[ -z "$(ini_value "${relay_conf}" router public_key)" ]] || fail "relay.conf has a [router] public_key"
+    ok "relay.conf has no [router] public_key: the Relay reads relay_mlkem.pub"
     check_modes "${S1_CFG}" "${S1_DB}"
-    ok "only the owner can read the volumes: directories 700, router.conf, relay.conf, relay.pub, router.db3* 600; host.pub 644"
+    ok "only the owner can read the volumes: directories 700, router.conf, relay.conf, relay_mlkem.pub, router.db3* 600; host_mlkem.pub 644"
 
     logs="$(docker logs "${name}" 2>&1)"
-    grep -qF "${host_pub}" <<<"${logs}" || fail "the log does not contain the public key for hosts"
-    ok "the log contains the public key for hosts (${host_pub})"
+    grep -qF 'Public key for hosts:      /etc/aspia/host_mlkem.pub (docker exec <container> cat /etc/aspia/host_mlkem.pub)' <<<"${logs}" \
+        || fail "the log does not name the file of the public key for hosts"
+    if grep -qE '[0-9a-f]{200}' <<<"${logs}"; then fail "the log contains a long hex string (a key?)"; fi
+    ok "the log names host_mlkem.pub and how to read it, and prints no key"
     grep -q 'Connection to the router is established' <<<"${logs}" || fail "the Relay did not log a connection to the Router"
     ok "the Relay logged 'Connection to the router is established'"
     if grep -qiE 'password: *[^ ]' <<<"${logs}"; then fail "the log contains a password line"; fi
@@ -511,50 +526,44 @@ scenario_restart() {
     docker restart "${S1_NAME}" >/dev/null
     wait_healthy "${S1_NAME}"
     check_modes "${S1_CFG}" "${S1_DB}"
-    log_has "${S1_NAME}" 'Permissions: set the mode of /etc/aspia \(755 -> 700\), /var/lib/aspia \(755 -> 700\),.* /etc/aspia/relay.pub \(644 -> 600\)' \
+    log_has "${S1_NAME}" 'Permissions: set the mode of /etc/aspia \(755 -> 700\), /var/lib/aspia \(755 -> 700\),.* /etc/aspia/relay_mlkem.pub \(644 -> 600\)' \
         || fail "the log does not show the restricted modes"
     if log_has "${S1_NAME}" 'Cannot change the mode'; then fail "the symbolic link was followed"; fi
     helper_rw "${S1_CFG}" "${S1_DB}" rm /etc/aspia/link /etc/aspia/router.json.bak /etc/aspia/relay.json.bak
     ok "router.json.bak and relay.json.bak (left by a 3.0.x conversion) did not stop the start"
-    ok "0755 directories and 0644 files are 0700 and 0600 again (host.pub 0644) after a restart; the link was skipped"
+    ok "0755 directories and 0644 files are 0700 and 0600 again (host_mlkem.pub 0644) after a restart; the link was skipped"
     after="$(config_sums "${S1_CFG}" "${S1_DB}")"
     [[ "${before}" == "${after}" ]] || fail "configs or keys changed on restart:"$'\n'"${before}"$'\n'"${after}"
-    ok "sha256 of router.conf, relay.conf, host.pub, relay.pub unchanged"
+    ok "sha256 of router.conf, relay.conf, host_mlkem.pub, relay_mlkem.pub unchanged"
     helper "${S1_CFG}" "${S1_DB}" sh -c '! ls /etc/aspia /var/lib/aspia | grep -q "\.pre-"' || fail "a restart created backup files"
     ok "no backup copies created on restart"
     logs="$(docker logs "${S1_NAME}" 2>&1)"
     [[ "$(grep -c 'Public key for hosts' <<<"${logs}")" == 2 ]] || fail "expected the key banner twice"
-    [[ "$(grep 'Public key for hosts' <<<"${logs}" | awk '{print $NF}' | sort -u | wc -l | tr -d ' ')" == 1 ]] \
-        || fail "the logged key changed across the restart"
-    ok "the same public key was logged on both starts"
+    ok "the public key for hosts was announced on both starts"
     [[ "$(grep -cF "${FIRST_LOGIN_WARNING}" <<<"${logs}")" == 1 ]] \
         || fail "the warning about the first login is not logged exactly once (on the first start only)"
     ok "the warning about the first login was logged on the first start only"
 }
 
 scenario_new_external_ip() {
-    local name before_relay before_other relay_conf relay_pub backups
+    local name before_relay before_other relay_conf backups
     local ip=198.51.100.7
     log "2b. A changed EXTERNAL_IP is applied to the existing relay.conf, with a copy first"
     docker stop "${S1_NAME}" >/dev/null
-    # Also empty [router] public_key, so that one start changes relay.conf twice.
-    helper_rw "${S1_CFG}" "${S1_DB}" sed -i 's/^public_key=.*/public_key=/' /etc/aspia/relay.conf
     before_relay="$(helper "${S1_CFG}" "${S1_DB}" sha256sum /etc/aspia/relay.conf | awk '{print $1}')"
-    before_other="$(helper "${S1_CFG}" "${S1_DB}" sha256sum /etc/aspia/router.conf /etc/aspia/host.pub /etc/aspia/relay.pub)"
+    before_other="$(helper "${S1_CFG}" "${S1_DB}" sha256sum /etc/aspia/router.conf /etc/aspia/host_mlkem.pub /etc/aspia/relay_mlkem.pub)"
     run_new s2b "${S1_CFG}" "${S1_DB}" -e "EXTERNAL_IP=${ip}"
     name="${CURRENT_CONTAINER}"
     wait_healthy "${name}"
     relay_conf="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/relay.conf)"
-    relay_pub="$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/relay.pub)"
     [[ "$(ini_value "${relay_conf}" peer public_address)" == "${ip}" ]] || fail "public_address is not ${ip}"
-    [[ "$(lower "$(ini_value "${relay_conf}" router public_key)")" == "$(lower "${relay_pub}")" ]] || fail "public_key was not refilled"
-    ok "relay.conf: public_address = ${ip}, empty public_key refilled from relay.pub"
+    ok "relay.conf: public_address = ${ip}"
     backups="$(helper "${S1_CFG}" "${S1_DB}" sh -c 'sha256sum /etc/aspia/relay.conf.pre-*' | awk '{print $1}')"
     [[ "${backups}" == "${before_relay}" ]] || fail "expected exactly one relay.conf backup equal to the old file, got: ${backups}"
     ok "one backup copy of relay.conf, equal to the file before the change"
-    [[ "$(helper "${S1_CFG}" "${S1_DB}" sha256sum /etc/aspia/router.conf /etc/aspia/host.pub /etc/aspia/relay.pub)" == "${before_other}" ]] \
+    [[ "$(helper "${S1_CFG}" "${S1_DB}" sha256sum /etc/aspia/router.conf /etc/aspia/host_mlkem.pub /etc/aspia/relay_mlkem.pub)" == "${before_other}" ]] \
         || fail "router.conf or the keys changed"
-    ok "router.conf, host.pub and relay.pub unchanged"
+    ok "router.conf, host_mlkem.pub and relay_mlkem.pub unchanged"
     docker rm -f "${name}" >/dev/null
     docker start "${S1_NAME}" >/dev/null   # back to IP_NEW for the next scenarios
     CURRENT_CONTAINER="${S1_NAME}"
@@ -608,19 +617,18 @@ scenario_crash() {
 
 scenario_relay_not_connected() {
     log "8. Healthcheck: a Relay that cannot authenticate the Router is not healthy"
-    # A wrong but well-formed Router key, set by hand; the entrypoint must leave it alone.
-    helper_rw "${S1_CFG}" "${S1_DB}" sed -i \
-        's/^public_key=.*/public_key=0000000000000000000000000000000000000000000000000000000000000001/' /etc/aspia/relay.conf
+    # A well-formed key of another Router, put in by hand; the entrypoint must leave it alone.
+    # shellcheck disable=SC2016  # expanded by sh inside the helper container
+    helper_rw "${S1_CFG}" "${S1_DB}" sh -c 'printf "%s\n" "$1" > /etc/aspia/relay_mlkem.pub' _ "${WRONG_KEY}"
     docker start "${S1_NAME}" >/dev/null
     CURRENT_CONTAINER="${S1_NAME}"
     wait_log "${S1_NAME}" 'ACCESS_DENIED' 1 "${HEALTH_TIMEOUT}"
     [[ "$(state .State.Running "${S1_NAME}")" == true ]] || fail "the container stopped"
     health_says "${S1_NAME}" 'not connected to the Router'
     ok "aspia_health fails: $(docker exec "${S1_NAME}" /usr/bin/aspia_health || true)"
-    log_has "${S1_NAME}" 'WARNING: \[router\] public_key' || fail "no warning about the differing key"
-    [[ "$(helper "${S1_CFG}" "${S1_DB}" grep '^public_key=' /etc/aspia/relay.conf)" == "public_key=0000000000000000000000000000000000000000000000000000000000000001" ]] \
-        || fail "the entrypoint overwrote a key set by hand"
-    ok "the hand-set key was kept and the entrypoint logged a warning"
+    [[ "$(helper "${S1_CFG}" "${S1_DB}" cat /etc/aspia/relay_mlkem.pub)" == "${WRONG_KEY}" ]] \
+        || fail "the Router or the entrypoint overwrote relay_mlkem.pub"
+    ok "the hand-set relay_mlkem.pub was kept"
     docker stop "${S1_NAME}" >/dev/null
 }
 
@@ -688,7 +696,7 @@ scenario_refused_relay_data() {
     log "7b. Data that must not be used or changed, checked before anything is written: a lone relay.conf"
     cfg="$(new_volume s7b-config)"
     db="$(new_volume s7b-db)"
-    helper_rw "${cfg}" "${db}" sh -c 'printf "[router]\npublic_key=%064d\n" 1 > /etc/aspia/relay.conf'
+    helper_rw "${cfg}" "${db}" sh -c 'printf "[router]\naddress=127.0.0.1\n" > /etc/aspia/relay.conf'
     refused_unchanged s7b "${cfg}" "${db}" "a relay.conf but no Router data"
 }
 
@@ -1011,7 +1019,6 @@ scenario_puid_pgid_refused() {
 # with a Router in another container and is health-checked correctly. They cannot show traffic
 # flowing through a Relay across real NAT; that needs two hosts and a real Client and Host.
 
-readonly WRONG_KEY=0000000000000000000000000000000000000000000000000000000000000001
 SPLIT_NET="" ROUTER_NAME="" ROUTER_KEY="" RELAY1_NAME=""
 RELAY_A_IP="" RELAY_B_IP=""   # set by split_network: above the range Docker hands out first
 
@@ -1107,12 +1114,13 @@ scenario_split() {
     run_new s17-router "${cfg}" "${db}" -e ASPIA_ROLE=router --network "${SPLIT_NET}" --network-alias aspia-router
     ROUTER_NAME="${CURRENT_CONTAINER}"
     wait_healthy "${ROUTER_NAME}"
-    ROUTER_KEY="$(helper "${cfg}" "${db}" cat /etc/aspia/relay.pub)"
+    ROUTER_KEY="$(helper "${cfg}" "${db}" cat /etc/aspia/relay_mlkem.pub)"
     logs="$(docker logs "${ROUTER_NAME}" 2>&1)"
-    grep -qF "Public key for relays:     ${ROUTER_KEY}" <<<"${logs}" || fail "the Router does not print the key for Relays"
+    grep -qF 'Public key for relays:     /etc/aspia/relay_mlkem.pub (docker exec <container> cat /etc/aspia/relay_mlkem.pub)' <<<"${logs}" \
+        || fail "the Router does not name the key file for Relays"
     grep -qF '8063/tcp  Router: relays (must be reachable from every Relay host)' <<<"${logs}" || fail "the Router does not print the port for Relays"
     grep -qF 'WARNING: Relays are accepted from ANY address' <<<"${logs}" || fail "no warning about the empty Relay allow-list"
-    ok "the Router prints the key for Relays (${ROUTER_KEY}) and the port 8063/tcp, and warns that any address may register"
+    ok "the Router names the key file for Relays and prints the port 8063/tcp, and warns that any address may register"
     ports="$(listening_ports "${ROUTER_NAME}" tcp | tr '\n' ' ')"
     for port in 8061 8062 8063; do
         grep -qw "${port}" <<<"${ports}" || fail "role router: nothing listens on ${port}/tcp (listening: ${ports})"
@@ -1133,13 +1141,13 @@ scenario_split() {
     CURRENT_CONTAINER="${RELAY1_NAME}"
 
     files="$(relay_helper s17-relay1 find /etc/aspia /var/lib/aspia -mindepth 1)"
-    [[ "${files}" == /etc/aspia/relay.conf ]] || fail "role relay wrote more than relay.conf: ${files}"
+    [[ "$(LC_ALL=C sort <<<"${files}")" == $'/etc/aspia/relay.conf\n/etc/aspia/relay_mlkem.pub' ]] || fail "role relay wrote more than relay.conf and relay_mlkem.pub: ${files}"
     relay_conf="$(relay_helper s17-relay1 cat /etc/aspia/relay.conf)"
     [[ "$(ini_value "${relay_conf}" router address)" == aspia-router ]] || fail "relay.conf [router] address is not aspia-router"
     [[ "$(ini_value "${relay_conf}" router port)" == 8063 ]] || fail "relay.conf [router] port is not 8063"
-    [[ "$(ini_value "${relay_conf}" router public_key)" == "${ROUTER_KEY}" ]] || fail "relay.conf [router] public_key is not the Router's relay.pub"
+    [[ "$(relay_helper s17-relay1 cat /etc/aspia/relay_mlkem.pub)" == "${ROUTER_KEY}" ]] || fail "relay_mlkem.pub is not the Router's relay_mlkem.pub"
     [[ "$(ini_value "${relay_conf}" peer public_address)" == relay1.example.test ]] || fail "relay.conf [peer] public_address is not relay1.example.test"
-    ok "role relay: only relay.conf was written (no Router configuration, keys or database), with the Router's address, port and key"
+    ok "role relay: only relay.conf and relay_mlkem.pub were written (no Router configuration, keys or database), with the Router's address, port and key"
     ports="$(listening_ports "${RELAY1_NAME}" tcp | tr '\n' ' ')"
     grep -qw 8070 <<<"${ports}" || fail "role relay: nothing listens on 8070/tcp (listening: ${ports})"
     for port in 8061 8062 8063; do
@@ -1196,7 +1204,7 @@ start_failing_relays() {
         --network "${SPLIT_NET}" --network-alias aspia-router-b
     S21_ROUTER="${CURRENT_CONTAINER}"
     wait_healthy "${S21_ROUTER}"
-    key="$(helper "${cfg}" "${db}" cat /etc/aspia/relay.pub)"
+    key="$(helper "${cfg}" "${db}" cat /etc/aspia/relay_mlkem.pub)"
     start_relay s21-relay-a aspia-router-b "${key}" relay-a.example.test --ip "${RELAY_A_IP}"
     S21_RELAY_A="${CURRENT_CONTAINER}"
     start_relay s21-relay-b aspia-router-b "${key}" relay-b.example.test --ip "${RELAY_B_IP}"
@@ -1229,11 +1237,11 @@ scenario_relay_wrong_key_retry() {
     wait_healthy "${name}"
     conf="$(relay_helper s19-wrongkey cat /etc/aspia/relay.conf)"
     [[ "$(ini_value "${conf}" router address)" == "${router_ip}" ]] || fail "relay.conf [router] address was not updated to ${router_ip}"
-    [[ "$(ini_value "${conf}" router public_key)" == "${ROUTER_KEY}" ]] || fail "relay.conf [router] public_key was not updated"
+    [[ "$(relay_helper s19-wrongkey cat /etc/aspia/relay_mlkem.pub)" == "${ROUTER_KEY}" ]] || fail "relay_mlkem.pub was not updated"
     # shellcheck disable=SC2016  # expanded by sh inside the helper container
-    relay_helper s19-wrongkey sh -c 'grep -q "^public_key=$1" /etc/aspia/relay.conf.pre-*' _ "${WRONG_KEY}" \
-        || fail "no relay.conf.pre-* backup with the old key"
-    ok "recreated on its volume with ${router_ip} and the right key: relay.conf updated, backup relay.conf.pre-* has the old key, healthy"
+    relay_helper s19-wrongkey sh -c 'grep -qx "$1" /etc/aspia/relay_mlkem.pub.pre-*' _ "${WRONG_KEY}" \
+        || fail "no relay_mlkem.pub.pre-* backup with the old key"
+    ok "recreated on its volume with ${router_ip} and the right key: relay.conf and relay_mlkem.pub updated, backup relay_mlkem.pub.pre-* has the old key, healthy"
     docker rm -fv "${name}" >/dev/null
 }
 
@@ -1317,8 +1325,11 @@ scenario_relay_invalid() {
         ASPIA_RELAY_ROUTER_PUBLIC_KEY
     run_invalid_relay relay-nopub 'which are not set: ASPIA_RELAY_PUBLIC_ADDRESS or its alias EXTERNAL_IP [^;]*\. See' \
         ASPIA_RELAY_PUBLIC_ADDRESS
-    run_invalid_relay relay-badkey "ASPIA_RELAY_ROUTER_PUBLIC_KEY='abc' is not a key" \
+    run_invalid_relay relay-badkey "ASPIA_RELAY_ROUTER_PUBLIC_KEY is not a key \(3136 hex digits, got 3 characters\)" \
         ASPIA_RELAY_ROUTER_PUBLIC_KEY -e ASPIA_RELAY_ROUTER_PUBLIC_KEY=abc
+    # The 64 digits of a Router before 3.7 (host.pub, relay.pub): refused with the reason.
+    run_invalid_relay relay-oldkey "holds a 64-digit key: the key of a Router before Aspia 3\.7" \
+        ASPIA_RELAY_ROUTER_PUBLIC_KEY -e "ASPIA_RELAY_ROUTER_PUBLIC_KEY=${ROUTER_KEY:0:64}"
     run_invalid_relay relay-nokeyfile "ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE='/run/aspia/missing.pub': no readable file" \
         ASPIA_RELAY_ROUTER_PUBLIC_KEY -e ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE=/run/aspia/missing.pub
     run_invalid_relay relay-twokeys "Both ASPIA_RELAY_ROUTER_PUBLIC_KEY and ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE are set" \
@@ -1363,11 +1374,11 @@ scenario_relay_invalid() {
     cfg="$(new_volume s22b-config)"
     db="$(new_volume s22b-db)"
     # shellcheck disable=SC2016  # expanded by sh inside the helper container
-    helper_rw "${cfg}" "${db}" sh -c 'printf "%s\n" "$1" > /etc/aspia/relay.pub' _ "${ROUTER_KEY}"
+    helper_rw "${cfg}" "${db}" sh -c 'printf "%s\n" "$1" > /etc/aspia/relay_mlkem.pub' _ "${ROUTER_KEY}"
     refused_unchanged s22b "${cfg}" "${db}" "role relay with PUID/PGID and the key file in /etc/aspia" \
         'Nothing was changed' \
         -e ASPIA_ROLE=relay -e ASPIA_RELAY_ROUTER_ADDRESS=router.example.test -e PUID=1000 -e PGID=1000 \
-        -e ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE=/etc/aspia/relay.pub
+        -e ASPIA_RELAY_ROUTER_PUBLIC_KEY_FILE=/etc/aspia/relay_mlkem.pub
     log_has "${CURRENT_CONTAINER}" 'Mount the key file somewhere else' || fail "no clear message for a key file inside the volumes"
     ok "the message says to mount the key file somewhere else"
 }
@@ -1405,7 +1416,7 @@ scenario_role_all_explicit() {
     ok "healthy, the Relay connects to 127.0.0.1, the summary is the role all one; the remote-Router variable is ignored with a warning"
 
     # The combined container can serve a Relay on another machine as well (README: keep the local Relay).
-    start_relay s24-relay aspia-all "$(helper "${cfg}" "${db}" cat /etc/aspia/relay.pub)" relay6.example.test
+    start_relay s24-relay aspia-all "$(helper "${cfg}" "${db}" cat /etc/aspia/relay_mlkem.pub)" relay6.example.test
     relay="${CURRENT_CONTAINER}"
     wait_healthy "${relay}"
     ip="$(ip_of "${relay}")"
