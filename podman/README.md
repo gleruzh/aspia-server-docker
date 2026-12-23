@@ -23,7 +23,7 @@ The image is the `Image=` line of `aspia-server.container`, the only place to ch
 image**, pinned to the exact version tag (or to a digest):
 
 ```ini
-Image=ghcr.io/<owner>/aspia-server:3.7.1
+Image=ghcr.io/<owner>/aspia-server:3.9.3
 Image=ghcr.io/<owner>/aspia-server@sha256:<digest>
 ```
 
@@ -32,17 +32,17 @@ verify the cosign signature). The digest of each release is in the summary of it
 docs/ci.md. Never use `latest`, `3` or `3.0`: they change under you on the next pull. Podman pulls a public
 image when the service starts, no login needed.
 
-The default in the file, `localhost/aspia-server:3.7.1`, is the name a local build gives. To build locally,
+The default in the file, `localhost/aspia-server:3.9.3`, is the name a local build gives. To build locally,
 in a checkout of this repository, as the user that will run the service (root for the system-wide install):
 
 ```shell
-podman build -t aspia-server:3.7.1 .
+podman build -t aspia-server:3.9.3 .
 ```
 
 A local `podman build` needs **Podman 5.1 or later**: the Dockerfile's `HEALTHCHECK --start-interval` makes
 older Podman fail with `flag provided but not defined: -start-interval`. On older Podman use the published
-image, or build with Docker and move the image over: `docker save aspia-server:3.7.1 | podman load`
-(then `Image=localhost/aspia-server:3.7.1` fits only if `podman images` shows that name; otherwise tag it).
+image, or build with Docker and move the image over: `docker save aspia-server:3.9.3 | podman load`
+(then `Image=localhost/aspia-server:3.9.3` fits only if `podman images` shows that name; otherwise tag it).
 
 ## 2. Install system-wide (as root)
 
@@ -192,11 +192,12 @@ Open the ports the clients and hosts need. Do not open 8063.
 
 ```shell
 # firewalld (RHEL, AlmaLinux, Rocky, Fedora)
-sudo firewall-cmd --permanent --add-port=8061-8062/tcp --add-port=8070/tcp --add-port=8065/udp
+sudo firewall-cmd --permanent --add-port=8061-8062/tcp --add-port=8064/tcp --add-port=8070/tcp --add-port=8065/udp
 sudo firewall-cmd --reload
 
 # ufw (Debian, Ubuntu)
 sudo ufw allow 8061:8062/tcp
+sudo ufw allow 8064/tcp
 sudo ufw allow 8070/tcp
 sudo ufw allow 8065/udp
 ```
@@ -209,7 +210,7 @@ rules and may be reachable even where the host firewall says they are closed (as
 The unit has no `io.containers.autoupdate` label; do not enable `podman-auto-update.timer` for it.
 
 1. Read the release notes, and back up the volumes (section 5) or the directories.
-2. Change the tag (or digest) in the `Image=` line, for example `3.7.1` to the next version. With a local
+2. Change the tag (or digest) in the `Image=` line, for example `3.9.3` to the next version. With a local
    build, build the new image first.
 3. `sudo systemctl daemon-reload`
 4. `sudo systemctl restart aspia-server.service`
@@ -245,11 +246,11 @@ sudoedit /etc/aspia-server/aspia-server.env      # set EXTERNAL_IP (or 'auto')
 sudo podman volume create aspia-config
 sudo podman volume create aspia-data
 sudo podman run -d --name aspia-server --env-file /etc/aspia-server/aspia-server.env \
-  -p 8061:8061 -p 8062:8062 -p 8065:8065/udp -p 8070:8070 \
+  -p 8061:8061 -p 8062:8062 -p 8064:8064 -p 8065:8065/udp -p 8070:8070 \
   -v aspia-config:/etc/aspia -v aspia-data:/var/lib/aspia \
   --health-cmd /usr/bin/aspia_health --health-interval 30s --health-timeout 10s \
   --health-retries 3 --health-start-period 60s \
-  ghcr.io/<owner>/aspia-server:3.7.1
+  ghcr.io/<owner>/aspia-server:3.9.3
 cd /etc/systemd/system
 sudo podman generate systemd --new --files --name --restart-policy=always aspia-server
 sudo podman rm -f aspia-server

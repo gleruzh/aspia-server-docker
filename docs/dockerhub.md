@@ -6,15 +6,15 @@ Unofficial packaging of the server programs of [Aspia](https://github.com/dchapy
 
 ## Tags
 
-Use an exact version tag, for example `3.7.1`. Do not use `latest` or a short tag such as `3.0`: they change on the next pull, and an Aspia update can need action from you.
+Use an exact version tag, for example `3.9.3`. Do not use `latest` or a short tag such as `3.0`: they change on the next pull, and an Aspia update can need action from you.
 
 ```shell
-docker pull <namespace>/aspia-server:3.7.1
+docker pull <namespace>/aspia-server:3.9.3
 ```
 
 `<namespace>` is the Docker Hub account name in the address of this page.
 
-The tag `3.7.1` points to the newest build of that version: it moves when the image changes (a Debian base update, a Debian security fix or a fix). `3.7.1-YYYYMMDD` (a dated tag) never changes. To pin an image exactly, use its digest: `<namespace>/aspia-server@sha256:...`. The digest is the same in every registry the image is published to, and the images are signed (see [docs/ci.md](docs/ci.md)).
+The tag `3.9.3` points to the newest build of that version: it moves when the image changes (a Debian base update, a Debian security fix or a fix). `3.9.3-YYYYMMDD` (a dated tag) never changes. To pin an image exactly, use its digest: `<namespace>/aspia-server@sha256:...`. The digest is the same in every registry the image is published to, and the images are signed (see [docs/ci.md](docs/ci.md)).
 
 ## Quick start
 
@@ -22,7 +22,7 @@ Follow the "Quick start" section of [README.md](README.md). In short, a `docker-
 
 ```shell
 EXTERNAL_IP=203.0.113.10
-ASPIA_IMAGE=<namespace>/aspia-server:3.7.1
+ASPIA_IMAGE=<namespace>/aspia-server:3.9.3
 ```
 
 `EXTERNAL_IP` is the public address of your server. Replace the example address `203.0.113.10`.
@@ -33,6 +33,7 @@ ASPIA_IMAGE=<namespace>/aspia-server:3.7.1
 |---|---|---|
 | 8061/tcp | Router | Hosts of Aspia 3.x |
 | 8062/tcp | Router | Clients |
+| 8064/tcp | Router | Updates of Hosts of Aspia 3.8 and later |
 | 8065/udp | Router | Built-in STUN server |
 | 8070/tcp | Relay | Relayed sessions |
 | 8063/tcp | Router | Relays on other servers (not published by default) |

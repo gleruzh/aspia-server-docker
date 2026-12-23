@@ -1,4 +1,4 @@
-<!-- canonical: podman/README.md 2d38fb30db7c2b48c160f0298180f1e22350ea13 -->
+<!-- canonical: podman/README.md d3332857def9a417a4b574fcaa93f947760724ef -->
 [English](README.md) | **Русский**
 
 # Сервер Aspia под Podman (systemd, Quadlet)
@@ -24,7 +24,7 @@
 образ**, закреплённый по точному тегу версии (или по дайджесту):
 
 ```ini
-Image=ghcr.io/<owner>/aspia-server:3.7.1
+Image=ghcr.io/<owner>/aspia-server:3.9.3
 Image=ghcr.io/<owner>/aspia-server@sha256:<digest>
 ```
 
@@ -33,17 +33,17 @@ Image=ghcr.io/<owner>/aspia-server@sha256:<digest>
 docs/ci.md. Никогда не используйте `latest`, `3` или `3.0`: при следующем скачивании образ под ними изменится.
 Podman скачивает публичный образ при запуске службы, входить в реестр не нужно.
 
-Значение по умолчанию в файле, `localhost/aspia-server:3.7.1`, — это имя, которое получает образ при локальной сборке. Чтобы собрать образ локально,
+Значение по умолчанию в файле, `localhost/aspia-server:3.9.3`, — это имя, которое получает образ при локальной сборке. Чтобы собрать образ локально,
 выполните команду в клоне этого репозитория от имени пользователя, который будет запускать службу (root для установки на всю систему):
 
 ```shell
-podman build -t aspia-server:3.7.1 .
+podman build -t aspia-server:3.9.3 .
 ```
 
 Для локальной сборки `podman build` нужен **Podman 5.1 или новее**: из-за `HEALTHCHECK --start-interval` в Dockerfile
 более старый Podman завершается с ошибкой `flag provided but not defined: -start-interval`. На более старом Podman используйте опубликованный
-образ или соберите образ в Docker и перенесите его: `docker save aspia-server:3.7.1 | podman load`
-(после этого `Image=localhost/aspia-server:3.7.1` подойдёт, только если `podman images` показывает именно это имя; иначе присвойте образу тег).
+образ или соберите образ в Docker и перенесите его: `docker save aspia-server:3.9.3 | podman load`
+(после этого `Image=localhost/aspia-server:3.9.3` подойдёт, только если `podman images` показывает именно это имя; иначе присвойте образу тег).
 
 ## 2. Установка на всю систему (от root)
 
@@ -193,11 +193,12 @@ sudo install -d /var/lib/aspia-server/config /var/lib/aspia-server/data
 
 ```shell
 # firewalld (RHEL, AlmaLinux, Rocky, Fedora)
-sudo firewall-cmd --permanent --add-port=8061-8062/tcp --add-port=8070/tcp --add-port=8065/udp
+sudo firewall-cmd --permanent --add-port=8061-8062/tcp --add-port=8064/tcp --add-port=8070/tcp --add-port=8065/udp
 sudo firewall-cmd --reload
 
 # ufw (Debian, Ubuntu)
 sudo ufw allow 8061:8062/tcp
+sudo ufw allow 8064/tcp
 sudo ufw allow 8070/tcp
 sudo ufw allow 8065/udp
 ```
@@ -210,7 +211,7 @@ sudo ufw allow 8065/udp
 В юните нет метки `io.containers.autoupdate`; не включайте для него `podman-auto-update.timer`.
 
 1. Прочитайте примечания к выпуску и сделайте резервную копию томов (раздел 5) или каталогов.
-2. Измените тег (или дайджест) в строке `Image=`, например `3.7.1` на следующую версию. При локальной
+2. Измените тег (или дайджест) в строке `Image=`, например `3.9.3` на следующую версию. При локальной
    сборке сначала соберите новый образ.
 3. `sudo systemctl daemon-reload`
 4. `sudo systemctl restart aspia-server.service`
@@ -244,11 +245,11 @@ sudoedit /etc/aspia-server/aspia-server.env      # укажите EXTERNAL_IP (�
 sudo podman volume create aspia-config
 sudo podman volume create aspia-data
 sudo podman run -d --name aspia-server --env-file /etc/aspia-server/aspia-server.env \
-  -p 8061:8061 -p 8062:8062 -p 8065:8065/udp -p 8070:8070 \
+  -p 8061:8061 -p 8062:8062 -p 8064:8064 -p 8065:8065/udp -p 8070:8070 \
   -v aspia-config:/etc/aspia -v aspia-data:/var/lib/aspia \
   --health-cmd /usr/bin/aspia_health --health-interval 30s --health-timeout 10s \
   --health-retries 3 --health-start-period 60s \
-  ghcr.io/<owner>/aspia-server:3.7.1
+  ghcr.io/<owner>/aspia-server:3.9.3
 cd /etc/systemd/system
 sudo podman generate systemd --new --files --name --restart-policy=always aspia-server
 sudo podman rm -f aspia-server

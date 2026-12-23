@@ -3,8 +3,8 @@ services:
     # By default the image is built from this repository: docker compose up -d --build
     # (the build pins its base image and checks the Aspia packages against versions.env).
     # To run a published image instead, set ASPIA_IMAGE in .env, pinned to a version or a digest,
-    # e.g. ASPIA_IMAGE=ghcr.io/<owner>/aspia-server:3.7.1, then docker compose pull (no --build).
-    image: ${ASPIA_IMAGE:-aspia-server:3.7.1}
+    # e.g. ASPIA_IMAGE=ghcr.io/<owner>/aspia-server:3.9.3, then docker compose pull (no --build).
+    image: ${ASPIA_IMAGE:-aspia-server:3.9.3}
     build: .
     container_name: aspia-server
     hostname: aspia-server
@@ -46,6 +46,7 @@ services:
     ports:
       - "${ASPIA_ROUTER_HOST_PORT:-8061}:${ASPIA_ROUTER_HOST_PORT:-8061}"           # Router: hosts
       - "${ASPIA_ROUTER_CLIENT_BIND_IP:-}:${ASPIA_ROUTER_CLIENT_PORT:-8062}:${ASPIA_ROUTER_CLIENT_PORT:-8062}" # Router: clients (address book and Router management)
+      - "8064:8064"                                                                 # Router: Host updates (router.conf [update_mirror] port)
       - "${ASPIA_ROUTER_STUN_PORT:-8065}:${ASPIA_ROUTER_STUN_PORT:-8065}/udp"       # Router: built-in STUN server
       - "${ASPIA_RELAY_PEER_PORT:-8070}:${ASPIA_RELAY_PEER_PORT:-8070}"             # Relay: clients and hosts
       # 8063 is the Router port for Relays. The Relay in this container reaches it internally;
