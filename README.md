@@ -32,6 +32,7 @@ Aspia 3.7 replaces the X25519 keys of the Router with ML-KEM-1024 keys. The last
 - Clients older than 3.7 cannot connect to a 3.7 Router, and Relays older than 3.7 cannot connect to it either. A 3.7 Client does not accept a Router older than 3.7 either, so there is no mixed order that works: update the Router, then at once the Clients and the Relays.
 - Existing Hosts keep working after the upgrade. A Host of 3.7 or later gets the new key from the Router by itself; an older Host keeps its old key.
 - On a new 3.7 installation the Router has no old key, so its Hosts must be 3.7 or later.
+- Aspia 3.8 and 3.9 raised no minimum version: Clients, Hosts and Relays of 3.7 still connect to a 3.9 Router. Update them to the version of the Router anyway. A Host older than 3.8 gets no updates from the Router.
 
 Steps:
 
@@ -186,11 +187,14 @@ Publish every port with the same number on the server and in the container. The 
 |---|---|---|---|---|
 | 8061/tcp | `ASPIA_ROUTER_HOST_PORT` | Router | Hosts of Aspia 3.x | Yes |
 | 8062/tcp | `ASPIA_ROUTER_CLIENT_PORT` | Router | Clients: the address book and the management of the Router | Yes, or only to the networks of your users. `ASPIA_ROUTER_CLIENT_BIND_IP` publishes it on one address of the server only. |
+| 8064/tcp | none | Router | Updates of Hosts of Aspia 3.8 and later | Yes, to the same addresses as 8061. Change the port in `router.conf`, `[update_mirror] port`, and in the published port. |
 | 8065/udp | `ASPIA_ROUTER_STUN_PORT` | Router | Built-in STUN server | Yes |
 | 8070/tcp | `ASPIA_RELAY_PEER_PORT` | Relay | Clients and Hosts in a relayed session | Yes. On a Relay-only server this is the only port to open. |
 | 8063/tcp | none | Router | Relays | No. `docker-compose.yml` does not publish it. Open it only to a Relay on another server (see [Running a Relay on a separate host](#running-a-relay-on-a-separate-host)). |
 
 The port numbers are the defaults. A variable changes the port in the configuration file and the published port.
+
+**Host updates.** Every 24 hours the Router downloads the Host installers of the offered versions from `aspia.org` into `/var/lib/aspia/updates` (several hundred MB; the directory can hold more than one version) and serves them on 8064/tcp, only to a Host that the Router has told to update. A Host that is connected to a Router takes updates only from it, and nothing is installed until an administrator approves a version in the Client (Updates). To stop the download, set `offline=true` in the `[update_mirror]` section of `router.conf`: the Router then serves only what is already in the directory. You can leave `updates` out of a backup.
 
 Docker adds its own firewall rules for published ports. Read [Docker and ufw](https://docs.docker.com/engine/network/packet-filtering-firewalls/#docker-and-ufw) if you use `ufw` on the server.
 
@@ -264,7 +268,7 @@ docker run -d --name aspia-server --restart unless-stopped \
   --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add SETUID --cap-add SETGID --cap-add KILL --cap-add SETPCAP \
   --security-opt no-new-privileges:true --read-only --pids-limit 128 \
   -e EXTERNAL_IP=203.0.113.10 \
-  -p 8061:8061 -p 8062:8062 -p 8065:8065/udp -p 8070:8070 \
+  -p 8061:8061 -p 8062:8062 -p 8064:8064 -p 8065:8065/udp -p 8070:8070 \
   -v "$PWD/data/config:/etc/aspia" -v "$PWD/data/database:/var/lib/aspia" \
   ghcr.io/<owner>/aspia-server:3.9.3
 ```
@@ -320,6 +324,8 @@ Changes that can need action on an existing installation. The changes to the fil
 - October 2026: the image no longer contains `curl`. If your own scripts run `curl` in the container (for example `docker compose exec aspia-server curl ...`), run `curl` on the server instead. `EXTERNAL_IP=auto` asks the same services as before, now with `openssl`, which checks their certificates. It also refuses an answer that is not a public address (private, loopback, link-local, CGNAT, multicast, documentation, reserved, broadcast, IPv4-mapped and NAT64 addresses) and asks the next service. If no service gives a public address, the container stops with an error. Then set `EXTERNAL_IP` to the address. The log shows the detected address and the service that reported it. An `EXTERNAL_IP` that you set to an address is checked as before.
 
 - October 2026, Aspia 3.1: Hosts, Consoles and Clients of Aspia 2.x can no longer connect, and port 8060/tcp is gone. In `docker-compose.yml`, `compose.router.yml` and `podman/aspia-server.container` the commented line of port 8060 is removed; delete it from your own copy too. `ASPIA_ROUTER_LEGACY_PORT` is ignored with a warning. The image refuses to start on 2.x data. If you have 2.x Hosts or 2.x data, read [Compatibility with Aspia 2.x](#compatibility-with-aspia-2x) and [Upgrading from 2.x](#upgrading-from-2x) before you update.
+
+- December 2026, Aspia 3.8: the Router serves Host updates on port 8064/tcp. `docker-compose.yml`, `compose.router.yml` and `podman/aspia-server.container` publish it; add `"8064:8064"` (or `PublishPort=8064:8064/tcp`) to your own copy and open the port in the firewall for your Hosts. Without it a Host that is connected to the Router cannot get updates (see [Ports](#ports)).
 
 - October 2026, Aspia 3.1: a new installation gets a random password for `admin` instead of `admin`. It is in `/etc/aspia/initial-admin-password` (see [First login](#first-login)). An existing installation keeps its users and passwords.
 

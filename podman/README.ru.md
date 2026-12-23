@@ -193,11 +193,12 @@ sudo install -d /var/lib/aspia-server/config /var/lib/aspia-server/data
 
 ```shell
 # firewalld (RHEL, AlmaLinux, Rocky, Fedora)
-sudo firewall-cmd --permanent --add-port=8061-8062/tcp --add-port=8070/tcp --add-port=8065/udp
+sudo firewall-cmd --permanent --add-port=8061-8062/tcp --add-port=8064/tcp --add-port=8070/tcp --add-port=8065/udp
 sudo firewall-cmd --reload
 
 # ufw (Debian, Ubuntu)
 sudo ufw allow 8061:8062/tcp
+sudo ufw allow 8064/tcp
 sudo ufw allow 8070/tcp
 sudo ufw allow 8065/udp
 ```
@@ -244,7 +245,7 @@ sudoedit /etc/aspia-server/aspia-server.env      # укажите EXTERNAL_IP (�
 sudo podman volume create aspia-config
 sudo podman volume create aspia-data
 sudo podman run -d --name aspia-server --env-file /etc/aspia-server/aspia-server.env \
-  -p 8061:8061 -p 8062:8062 -p 8065:8065/udp -p 8070:8070 \
+  -p 8061:8061 -p 8062:8062 -p 8064:8064 -p 8065:8065/udp -p 8070:8070 \
   -v aspia-config:/etc/aspia -v aspia-data:/var/lib/aspia \
   --health-cmd /usr/bin/aspia_health --health-interval 30s --health-timeout 10s \
   --health-retries 3 --health-start-period 60s \

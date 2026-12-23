@@ -33,6 +33,7 @@ ASPIA_IMAGE=<namespace>/aspia-server:3.9.3
 |---|---|---|
 | 8061/tcp | Router | Hosts of Aspia 3.x |
 | 8062/tcp | Router | Clients |
+| 8064/tcp | Router | Updates of Hosts of Aspia 3.8 and later |
 | 8065/udp | Router | Built-in STUN server |
 | 8070/tcp | Relay | Relayed sessions |
 | 8063/tcp | Router | Relays on other servers (not published by default) |
