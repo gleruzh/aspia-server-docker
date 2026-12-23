@@ -140,10 +140,12 @@ new_volume() { docker volume create --label "aspia-test=${RUN_ID}" "${RUN_ID}-$1
 
 # run_new <name> <config volume> <database volume> [docker run options...]: starts the image under
 # test as container ${RUN_ID}-<name> and makes it CURRENT_CONTAINER (whose log a failure prints).
+# aspia.org points to the container itself: a Router must not download Host installers in a test.
 run_new() {
     local name="${RUN_ID}-$1" cfg="$2" db="$3"
     shift 3
     docker run -d --platform "${PLATFORM}" --label "aspia-test=${RUN_ID}" --name "${name}" "${HARDENING[@]}" \
+        --add-host aspia.org:127.0.0.1 \
         -v "${cfg}:/etc/aspia" -v "${db}:/var/lib/aspia" "$@" "${IMAGE}" >/dev/null
     CURRENT_CONTAINER="${name}"
 }
@@ -313,14 +315,14 @@ config_sums() {
     helper "$1" "$2" sha256sum /etc/aspia/router.conf /etc/aspia/relay.conf /etc/aspia/host_mlkem.pub /etc/aspia/relay_mlkem.pub
 }
 
-# check_modes <config volume> <database volume>: only the owner can read what is in the volumes: the
-# two directories 700, every file 600, except host_mlkem.pub (the public key for Hosts) 644. Links are not judged.
+# check_modes <config volume> <database volume>: only the owner can read what is in the volumes: every
+# directory 700, every file 600, except host_mlkem.pub (the public key for Hosts) 644. Links are not judged.
 check_modes() {
     local bad
-    bad="$(helper "$1" "$2" find /etc/aspia /var/lib/aspia -maxdepth 1 ! -type l -exec stat -c '%a %n' {} + \
-        | awk '{ want = 600 } $2 ~ /\/host_mlkem\.pub$/ { want = 644 } $2 == "/etc/aspia" || $2 == "/var/lib/aspia" { want = 700 }
+    bad="$(helper "$1" "$2" find /etc/aspia /var/lib/aspia -maxdepth 1 ! -type l -exec stat -c '%a %n %F' {} + \
+        | awk '{ want = 600 } $2 ~ /\/host_mlkem\.pub$/ { want = 644 } $3 == "directory" { want = 700 }
                $1 != want')"
-    [[ -z "${bad}" ]] || fail "other modes than 700 (the directories), 600 (files) and 644 (host_mlkem.pub):"$'\n'"${bad}"
+    [[ -z "${bad}" ]] || fail "other modes than 700 (directories), 600 (files) and 644 (host_mlkem.pub):"$'\n'"${bad}"
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -398,11 +400,11 @@ scenario_compose() {
     # The client port is on every address, as before
     # ASPIA_ROUTER_CLIENT_BIND_IP existed (no host_ip: IPv4 and IPv6), unless that variable is set.
     out="$(EXTERNAL_IP="${IP_NEW}" published_ports docker-compose.yml)"
-    [[ "${out}" == "* 8061/tcp * 8062/tcp * 8065/udp * 8070/tcp " ]] || fail "docker-compose.yml publishes: ${out}"
+    [[ "${out}" == "* 8061/tcp * 8062/tcp * 8064/tcp * 8065/udp * 8070/tcp " ]] || fail "docker-compose.yml publishes: ${out}"
     out="$(EXTERNAL_IP="${IP_NEW}" ASPIA_ROUTER_CLIENT_BIND_IP=127.0.0.1 published_ports docker-compose.yml)"
-    [[ "${out}" == "* 8061/tcp * 8065/udp * 8070/tcp 127.0.0.1 8062/tcp " ]] \
+    [[ "${out}" == "* 8061/tcp * 8064/tcp * 8065/udp * 8070/tcp 127.0.0.1 8062/tcp " ]] \
         || fail "ASPIA_ROUTER_CLIENT_BIND_IP=127.0.0.1 did not limit only the client port: ${out}"
-    ok "publishes 8061, 8062, 8065/udp and 8070 on every address; ASPIA_ROUTER_CLIENT_BIND_IP=127.0.0.1 limits 8062"
+    ok "publishes 8061, 8062, 8064, 8065/udp and 8070 on every address; ASPIA_ROUTER_CLIENT_BIND_IP=127.0.0.1 limits 8062"
 
     docker compose --env-file .env.example -f docker-compose.yml config >/dev/null \
         || fail "docker compose config failed with .env.example"
@@ -497,7 +499,7 @@ scenario_clean_start() {
     ok "initial-admin-password is root:root 600, not empty, and its content is not in the log"
 
     ports="$(listening_ports "${name}" tcp | tr '\n' ' ')"
-    for port in 8061 8062 8063 8070; do
+    for port in 8061 8062 8063 8064 8070; do
         grep -qw "${port}" <<<"${ports}" || fail "nothing listens on ${port}/tcp (listening: ${ports})"
     done
     ok "listening TCP ports: ${ports}(an extra random port is Docker's embedded DNS on a user network)"
@@ -505,9 +507,9 @@ scenario_clean_start() {
     ok "listening UDP port: 8065"
     # One helper container tries every port and prints the ones it could not reach.
     unreachable="$(docker run --rm --platform "${PLATFORM}" --label "aspia-test=${RUN_ID}" --network "${net}" "${HELPER_IMAGE}" \
-        bash -c 'for p in 8061 8062 8070; do timeout 5 bash -c "exec 3<>/dev/tcp/aspia/$p" 2>/dev/null || echo "$p"; done')"
+        bash -c 'for p in 8061 8062 8064 8070; do timeout 5 bash -c "exec 3<>/dev/tcp/aspia/$p" 2>/dev/null || echo "$p"; done')"
     [[ -z "${unreachable}" ]] || fail "cannot connect from another container to: ${unreachable//$'\n'/ }"
-    ok "8061, 8062 and 8070 accept TCP connections from another container"
+    ok "8061, 8062, 8064 and 8070 accept TCP connections from another container"
     check_hardening "${name}" "$(cap_mask "${CAPS[@]}")"   # aspia_start is root: the full set
 }
 
@@ -1059,11 +1061,11 @@ scenario_compose_roles() {
     done
 
     out="$(published_ports compose.router.yml)"
-    [[ "${out}" == "* 8061/tcp * 8062/tcp * 8063/tcp * 8065/udp " ]] || fail "compose.router.yml publishes: ${out}"
+    [[ "${out}" == "* 8061/tcp * 8062/tcp * 8063/tcp * 8064/tcp * 8065/udp " ]] || fail "compose.router.yml publishes: ${out}"
     out="$(ASPIA_ROUTER_CLIENT_BIND_IP=127.0.0.1 published_ports compose.router.yml)"
-    [[ "${out}" == "* 8061/tcp * 8063/tcp * 8065/udp 127.0.0.1 8062/tcp " ]] \
+    [[ "${out}" == "* 8061/tcp * 8063/tcp * 8064/tcp * 8065/udp 127.0.0.1 8062/tcp " ]] \
         || fail "compose.router.yml: ASPIA_ROUTER_CLIENT_BIND_IP=127.0.0.1 did not limit only the client port: ${out}"
-    ok "compose.router.yml publishes 8061-8063 and 8065/udp, not the Relay port 8070; ASPIA_ROUTER_CLIENT_BIND_IP limits 8062"
+    ok "compose.router.yml publishes 8061-8064 and 8065/udp, not the Relay port 8070; ASPIA_ROUTER_CLIENT_BIND_IP limits 8062"
 
     out="$(ASPIA_RELAY_PEER_PORT=19070 ASPIA_RELAY_ROUTER_ADDRESS=router.example.test compose_file_config compose.relay.yml --format json)"
     if [[ "$(grep -c '"published"' <<<"${out}")" != 1 ]] || ! grep -q '"published": "19070"' <<<"${out}" \
@@ -1122,7 +1124,7 @@ scenario_split() {
     grep -qF 'WARNING: Relays are accepted from ANY address' <<<"${logs}" || fail "no warning about the empty Relay allow-list"
     ok "the Router names the key file for Relays and prints the port 8063/tcp, and warns that any address may register"
     ports="$(listening_ports "${ROUTER_NAME}" tcp | tr '\n' ' ')"
-    for port in 8061 8062 8063; do
+    for port in 8061 8062 8063 8064; do
         grep -qw "${port}" <<<"${ports}" || fail "role router: nothing listens on ${port}/tcp (listening: ${ports})"
     done
     if grep -qw 8070 <<<"${ports}"; then fail "role router listens on the Relay port 8070"; fi
@@ -1150,7 +1152,7 @@ scenario_split() {
     ok "role relay: only relay.conf and relay_mlkem.pub were written (no Router configuration, keys or database), with the Router's address, port and key"
     ports="$(listening_ports "${RELAY1_NAME}" tcp | tr '\n' ' ')"
     grep -qw 8070 <<<"${ports}" || fail "role relay: nothing listens on 8070/tcp (listening: ${ports})"
-    for port in 8061 8062 8063; do
+    for port in 8061 8062 8063 8064; do
         if grep -qw "${port}" <<<"${ports}"; then fail "role relay listens on the Router port ${port}"; fi
     done
     [[ -z "$(pid_of "${RELAY1_NAME}" aspia_router)" ]] || fail "role relay runs aspia_router"
@@ -1195,7 +1197,7 @@ start_failing_relays() {
     FAIL_WRONGKEY="${CURRENT_CONTAINER}"
     start_relay s20-nohost no-such-router.invalid "${ROUTER_KEY}" relay4.example.test
     FAIL_NOHOST="${CURRENT_CONTAINER}"
-    start_relay s20-noport aspia-router "${ROUTER_KEY}" relay5.example.test -e ASPIA_RELAY_ROUTER_PORT=8064
+    start_relay s20-noport aspia-router "${ROUTER_KEY}" relay5.example.test -e ASPIA_RELAY_ROUTER_PORT=8066
     FAIL_NOPORT="${CURRENT_CONTAINER}"
     cfg="$(new_volume s21-router-config)"
     db="$(new_volume s21-router-db)"
@@ -1406,6 +1408,7 @@ scenario_role_all_explicit() {
         --network "${SPLIT_NET}" --network-alias aspia-all
     name="${CURRENT_CONTAINER}"
     wait_healthy "${name}"
+    wait_log "${name}" '8063/tcp  Router: relays \(used inside the container\)' 1 30   # the summary comes after the health check passes
     logs="$(docker logs "${name}" 2>&1)"
     grep -qF 'WARNING: Ignored: ASPIA_RELAY_ROUTER_ADDRESS' <<<"${logs}" || fail "no warning that ASPIA_RELAY_ROUTER_ADDRESS is ignored"
     [[ "$(ini_value "$(helper "${cfg}" "${db}" cat /etc/aspia/relay.conf)" router address)" == 127.0.0.1 ]] \
