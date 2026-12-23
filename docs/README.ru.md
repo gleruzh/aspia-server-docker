@@ -1,4 +1,4 @@
-<!-- canonical: README.md 2d38fb30db7c2b48c160f0298180f1e22350ea13 -->
+<!-- canonical: README.md d3332857def9a417a4b574fcaa93f947760724ef -->
 [English](../README.md) | **Русский**
 
 # Aspia Server в Docker (Router + Relay)

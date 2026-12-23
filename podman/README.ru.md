@@ -1,4 +1,4 @@
-<!-- canonical: podman/README.md 2d38fb30db7c2b48c160f0298180f1e22350ea13 -->
+<!-- canonical: podman/README.md d3332857def9a417a4b574fcaa93f947760724ef -->
 [English](README.md) | **Русский**
 
 # Сервер Aspia под Podman (systemd, Quadlet)
