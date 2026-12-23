@@ -46,6 +46,7 @@ services:
     ports:
       - "${ASPIA_ROUTER_HOST_PORT:-8061}:${ASPIA_ROUTER_HOST_PORT:-8061}"           # Router: hosts
       - "${ASPIA_ROUTER_CLIENT_BIND_IP:-}:${ASPIA_ROUTER_CLIENT_PORT:-8062}:${ASPIA_ROUTER_CLIENT_PORT:-8062}" # Router: clients (address book and Router management)
+      - "8064:8064"                                                                 # Router: Host updates (router.conf [update_mirror] port)
       - "${ASPIA_ROUTER_STUN_PORT:-8065}:${ASPIA_ROUTER_STUN_PORT:-8065}/udp"       # Router: built-in STUN server
       - "${ASPIA_RELAY_PEER_PORT:-8070}:${ASPIA_RELAY_PEER_PORT:-8070}"             # Relay: clients and hosts
       # 8063 is the Router port for Relays. The Relay in this container reaches it internally;

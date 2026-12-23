@@ -1186,6 +1186,7 @@ log_ports_header() { log "Ports (publish them unchanged, host port = container p
 log_router_ports() {
     log "  $(ini_get "${ROUTER_CONF}" host port 8061)/tcp  Router: hosts"
     log "  $(ini_get "${ROUTER_CONF}" client port 8062)/tcp  Router: clients"
+    log "  $(ini_get "${ROUTER_CONF}" update_mirror port 8064)/tcp  Router: Host updates"
     if stun_enabled "${ROUTER_CONF}"; then
         log "  $(ini_get "${ROUTER_CONF}" stun port 8065)/udp  Router: STUN"
     fi

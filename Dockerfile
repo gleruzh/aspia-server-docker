@@ -96,9 +96,9 @@ COPY --chmod=0644 aspia_common.sh /usr/lib/aspia-server/aspia_common.sh
 # Configuration and keys; database.
 VOLUME ["/etc/aspia", "/var/lib/aspia"]
 
-# 8061 hosts | 8062 clients | 8063 relays -> router | 8065/udp STUN
+# 8061 hosts | 8062 clients | 8063 relays -> router | 8064 Host updates | 8065/udp STUN
 # 8070 relay peers. Publish ports one-to-one: the Relay announces its own port to peers.
-EXPOSE 8061 8062 8063 8065/udp 8070
+EXPOSE 8061 8062 8063 8064 8065/udp 8070
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --start-interval=2s --retries=3 \
     CMD ["/usr/bin/aspia_health"]
